@@ -1,4 +1,4 @@
-/* Sogatira Sim 1v1 v1.0 — Escenario SVG proporcionado y telemetría en vivo.
+/* Sogatira Sim 1v1 v1.1 — Escenario SVG proporcionado y telemetría en vivo.
    Proporciones humanas reales con cinemática inversa de 2 huesos (húmero/antebrazo) sin estiramientos,
    inclinación dinámica realista, cuerda tensa con bandera central, líneas de victoria (-4 m / +4 m)
    y cartel superior completamente despejado de las cabezas. */
@@ -140,6 +140,190 @@
       '</g>';
   }
 
+
+  // Paleta y rasgos compartidos por las poses de pie, tropiezo y caída
+  function look(prof, side) {
+    return {
+      dir: side === 0 ? 1 : -1,
+      jersey: side === 0 ? '#dc2626' : '#0284c7',
+      jerseyDark: side === 0 ? '#991b1b' : '#0369a1',
+      shorts: side === 0 ? '#450a0a' : '#0c4a6e',
+      accent: side === 0 ? '#fca5a5' : '#7dd3fc',
+      skin: SKINS[clamp(prof && prof.skin != null ? prof.skin : 2, 0, 5)],
+      hair: HAIRS[hash(prof && prof.name ? prof.name : 'a') % HAIRS.length],
+      isFemale: !!(prof && prof.sex === 'F'),
+      hScale: clamp(((prof && prof.height ? prof.height : 178) - 178) * 0.0025 + 1.0, 0.93, 1.08),
+      wBulk: clamp(((prof && prof.weight ? prof.weight : 82) - 82) * 0.0035 + 1.0, 0.88, 1.18)
+    };
+  }
+
+  function hairFor(L, hx, hy, tiltBack) {
+    // Pelo simple; en poses bajas se desplaza hacia atrás
+    const dir = L.dir;
+    if (L.isFemale) {
+      return '<path d="M ' + (hx - dir * 11) + ' ' + (hy - 8) + ' Q ' + hx + ' ' + (hy - 19) + ' ' + (hx + dir * 11) + ' ' + (hy - 6) + ' Q ' + (hx - dir * 4) + ' ' + (hy - 10) + ' ' + (hx - dir * 13) + ' ' + (hy + 2) + ' Z" fill="' + L.hair + '"/>' +
+        '<path d="M ' + (hx - dir * 12) + ' ' + (hy - 2) + ' Q ' + (hx - dir * 22) + ' ' + (hy + 4 + tiltBack * 4) + ' ' + (hx - dir * 18) + ' ' + (hy + 14) + '" fill="none" stroke="' + L.hair + '" stroke-width="5.5" stroke-linecap="round"/>';
+    }
+    return '<path d="M ' + (hx - dir * 12) + ' ' + (hy - 5) + ' Q ' + (hx - dir * 2) + ' ' + (hy - 18) + ' ' + (hx + dir * 12) + ' ' + (hy - 6) + ' Q ' + (hx + dir * 4) + ' ' + (hy - 11) + ' ' + (hx - dir * 12) + ' ' + (hy - 5) + ' Z" fill="' + L.hair + '"/>';
+  }
+
+  function dustCloud(cx, cy, dir, strong) {
+    const n = strong ? 7 : 4;
+    let out = '<g class="dust" opacity="' + (strong ? 0.85 : 0.7) + '">';
+    for (let i = 0; i < n; i++) {
+      const x = cx - dir * (8 + i * (strong ? 13 : 9));
+      const y = cy - 3 - (i % 3) * (strong ? 6 : 4) - (strong ? i * 1.5 : 0);
+      const r = (strong ? 9 : 5) - i * 0.6;
+      out += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + Math.max(2, r).toFixed(1) + '" fill="' + (i % 2 ? '#fde68a' : '#fcd34d') + '" opacity="' + (0.62 - i * 0.06).toFixed(2) + '"/>';
+    }
+    if (strong) {
+      out += '<line x1="' + (cx - dir * 4) + '" y1="' + (cy + 3) + '" x2="' + (cx - dir * 96) + '" y2="' + (cy + 3) + '" stroke="#fef3c7" stroke-width="3" stroke-dasharray="9 5" opacity="0.75"/>';
+      out += '<line x1="' + (cx - dir * 10) + '" y1="' + (cy + 7) + '" x2="' + (cx - dir * 80) + '" y2="' + (cy + 7) + '" stroke="#fde68a" stroke-width="2" stroke-dasharray="6 5" opacity="0.6"/>';
+    }
+    return out + '</g>';
+  }
+
+  // TROPIEZO: cadera baja, rodilla trasera apoyada casi en el suelo, torso inclinado hacia delante
+  function drawStumbling(cfg) {
+    const L = look(cfg.prof, cfg.side);
+    const dir = L.dir, hs = L.hScale, wb = L.wBulk;
+    const groundY = 335, ropeY = cfg.ropeY;
+    const hipX = cfg.hipX;
+    const hipY = groundY - 50 * hs;
+    const fwd = 0.42; // inclinación hacia delante (hacia el rival)
+    const torsoLen = 50 * hs;
+    const shX = hipX + dir * Math.sin(fwd) * torsoLen;
+    const shY = hipY - Math.cos(fwd) * torsoLen;
+    const headX = shX + dir * 12;
+    const headY = shY - 15;
+    // Pierna delantera flexionada, pie plantado adelantado
+    const fKneeX = hipX + dir * 30, fKneeY = groundY - 34 * hs;
+    const fFootX = hipX + dir * 40;
+    // Pierna trasera: rodilla EN el suelo detrás de la cadera, espinilla tumbada hacia atrás
+    const bKneeX = hipX - dir * 16, bKneeY = groundY - 6;
+    const bFootX = hipX - dir * 50, bFootY = groundY - 9;
+    const legW = 13 * wb, armW = 9.5 * wb, torsoW = (L.isFemale ? 20 : 24) * wb;
+    const L1 = 33 * hs, L2 = 29 * hs;
+    const fhX = shX + dir * 34, bhX = shX + dir * 18;
+    const fe = solveElbow(shX, shY + 2, fhX, ropeY, L1, L2);
+    const be = solveElbow(shX - dir * 3, shY + 3, bhX, ropeY, L1, L2);
+    const side = cfg.side;
+    return '<g class="athlete athlete-' + (side === 0 ? 'red' : 'blue') + ' posture-stumbling" data-posture="stumbling">' +
+      '<ellipse cx="' + (hipX - dir * 4) + '" cy="' + (groundY + 3) + '" rx="58" ry="7" fill="rgba(0,0,0,0.45)"/>' +
+      dustCloud(bKneeX - dir * 4, groundY, -dir, false) +
+      dustCloud(fFootX + dir * 2, groundY, -dir, false) +
+      // pierna trasera con rodilla apoyada
+      '<path d="M ' + hipX + ' ' + hipY + ' L ' + bKneeX + ' ' + bKneeY + ' L ' + bFootX + ' ' + bFootY + '" fill="none" stroke="' + L.shorts + '" stroke-width="' + legW + '" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '<path d="M ' + bKneeX + ' ' + bKneeY + ' L ' + bFootX + ' ' + bFootY + '" fill="none" stroke="' + L.skin + '" stroke-width="' + (legW * 0.72) + '" stroke-linecap="round"/>' +
+      '<ellipse cx="' + bKneeX + '" cy="' + (groundY - 3) + '" rx="9" ry="4.5" fill="' + L.skin + '" stroke="#7f1d1d" stroke-width="1"/>' +
+      '<path d="M ' + (bFootX - dir * 4) + ' ' + (bFootY - 5) + ' L ' + (bFootX - dir * 12) + ' ' + (bFootY + 6) + ' L ' + (bFootX - dir * 2) + ' ' + (bFootY + 8) + ' Z" fill="#1e293b"/>' +
+      // brazo trasero
+      '<path d="M ' + (shX - dir * 3) + ' ' + (shY + 3) + ' L ' + be.x + ' ' + be.y + ' L ' + bhX + ' ' + ropeY + '" fill="none" stroke="' + L.skin + '" stroke-width="' + (armW * 0.92) + '" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>' +
+      // torso
+      '<path d="M ' + (hipX - dir * torsoW * 0.45) + ' ' + (hipY + 4) + ' L ' + (shX - dir * torsoW * 0.5) + ' ' + (shY - 2) + ' L ' + (shX + dir * torsoW * 0.5) + ' ' + (shY + 3) + ' L ' + (hipX + dir * torsoW * 0.45) + ' ' + (hipY + 2) + ' Z" fill="' + L.jersey + '" stroke="' + L.jerseyDark + '" stroke-width="2" stroke-linejoin="round"/>' +
+      // pierna delantera
+      '<path d="M ' + (hipX + dir * 3) + ' ' + (hipY + 2) + ' L ' + fKneeX + ' ' + fKneeY + '" fill="none" stroke="' + L.shorts + '" stroke-width="' + (legW * 1.06) + '" stroke-linecap="round"/>' +
+      '<path d="M ' + fKneeX + ' ' + fKneeY + ' L ' + fFootX + ' ' + (groundY - 7) + '" fill="none" stroke="' + L.skin + '" stroke-width="' + (legW * 0.84) + '" stroke-linecap="round"/>' +
+      '<path d="M ' + (fFootX - dir * 8) + ' ' + (groundY - 10) + ' L ' + (fFootX + dir * 16) + ' ' + (groundY - 4) + ' L ' + (fFootX + dir * 16) + ' ' + groundY + ' L ' + (fFootX - dir * 10) + ' ' + groundY + ' Z" fill="#0f172a" stroke="' + L.accent + '" stroke-width="1.5"/>' +
+      // cuello y cabeza
+      '<line x1="' + shX + '" y1="' + shY + '" x2="' + (shX + dir * 6) + '" y2="' + (shY - 7) + '" stroke="' + L.skin + '" stroke-width="8.5" stroke-linecap="round"/>' +
+      '<circle cx="' + headX + '" cy="' + headY + '" r="13.5" fill="' + L.skin + '" stroke="rgba(15,23,42,0.35)" stroke-width="1.2"/>' +
+      hairFor(L, headX, headY, 0) +
+      '<circle cx="' + (headX + dir * 6) + '" cy="' + (headY - 1) + '" r="1.9" fill="#0f172a"/>' +
+      '<ellipse cx="' + (headX + dir * 6) + '" cy="' + (headY + 6) + '" rx="2.4" ry="2" fill="#7f1d1d"/>' +
+      '<line x1="' + (headX - dir * 11) + '" y1="' + (headY - 6) + '" x2="' + (headX + dir * 11) + '" y2="' + (headY - 6) + '" stroke="' + L.jersey + '" stroke-width="3.2" stroke-linecap="round"/>' +
+      // brazo delantero
+      '<path d="M ' + (shX + dir * 2) + ' ' + (shY + 2) + ' L ' + fe.x + ' ' + fe.y + ' L ' + fhX + ' ' + ropeY + '" fill="none" stroke="' + L.skin + '" stroke-width="' + armW + '" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '<circle cx="' + bhX + '" cy="' + ropeY + '" r="5.5" fill="' + L.skin + '" stroke="#1e293b" stroke-width="1.3"/>' +
+      '<circle cx="' + fhX + '" cy="' + ropeY + '" r="5.8" fill="' + L.skin + '" stroke="#1e293b" stroke-width="1.4"/>' +
+      '</g>';
+  }
+
+  // CAÍDO: sentado en el suelo siendo arrastrado hacia el rival; piernas extendidas hacia delante (hacia el rival),
+  // torso reclinado hacia atrás, brazos por encima de la cabeza sujetando la cuerda tensa, marcas de arrastre y polvo.
+  function drawFallen(cfg) {
+    const L = look(cfg.prof, cfg.side);
+    const dir = L.dir, hs = L.hScale, wb = L.wBulk;
+    const groundY = 335, ropeY = cfg.ropeY;
+    const hipX = cfg.hipX - dir * 4;
+    const hipY = groundY - 16;
+    const back = 0.62; // reclinado hacia atrás
+    const torsoLen = 50 * hs;
+    const shX = hipX - dir * Math.sin(back) * torsoLen;
+    const shY = hipY - Math.cos(back) * torsoLen;
+    const headX = shX - dir * 9;
+    const headY = shY - 14;
+    // Piernas extendidas hacia el rival, casi a ras de suelo
+    const fKneeX = hipX + dir * 38, fKneeY = groundY - 17;
+    const fFootX = hipX + dir * 78, fFootY = groundY - 9;
+    const bKneeX = hipX + dir * 34, bKneeY = groundY - 11;
+    const bFootX = hipX + dir * 72, bFootY = groundY - 5;
+    const legW = 13 * wb, armW = 9.5 * wb, torsoW = (L.isFemale ? 20 : 24) * wb;
+    const L1 = 33 * hs, L2 = 29 * hs;
+    // Manos sobre la cuerda, por encima y algo por delante de los hombros (alcance real del brazo)
+    const fhX = shX + dir * 40, bhX = shX + dir * 26;
+    const fe = solveElbow(shX + dir * 2, shY - 2, fhX, ropeY + 1, L1, L2);
+    const be = solveElbow(shX - dir * 2, shY - 1, bhX, ropeY + 1, L1, L2);
+    const side = cfg.side;
+    // perpendicular al torso para dar grosor
+    const px = Math.cos(back) * torsoW * 0.5, py = -Math.sin(back) * torsoW * 0.5 * dir;
+    const torso = 'M ' + (hipX - dir * px) + ' ' + (hipY - py) + ' L ' + (shX - dir * px) + ' ' + (shY - py) +
+      ' L ' + (shX + dir * px) + ' ' + (shY + py) + ' L ' + (hipX + dir * px) + ' ' + (hipY + py) + ' Z';
+    return '<g class="athlete athlete-' + (side === 0 ? 'red' : 'blue') + ' posture-fallen" data-posture="fallen">' +
+      '<ellipse cx="' + (hipX + dir * 8) + '" cy="' + (groundY + 3) + '" rx="88" ry="7" fill="rgba(0,0,0,0.42)"/>' +
+      dustCloud(hipX - dir * 14, groundY + 1, -dir, true) +
+      // pierna trasera
+      '<path d="M ' + hipX + ' ' + (hipY + 3) + ' L ' + bKneeX + ' ' + bKneeY + ' L ' + bFootX + ' ' + bFootY + '" fill="none" stroke="' + L.shorts + '" stroke-width="' + legW + '" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '<path d="M ' + bKneeX + ' ' + bKneeY + ' L ' + bFootX + ' ' + bFootY + '" fill="none" stroke="' + L.skin + '" stroke-width="' + (legW * 0.76) + '" stroke-linecap="round"/>' +
+      '<path d="M ' + (bFootX - dir * 2) + ' ' + (bFootY - 6) + ' L ' + (bFootX + dir * 15) + ' ' + (bFootY - 9) + ' L ' + (bFootX + dir * 16) + ' ' + (bFootY - 1) + ' L ' + (bFootX - dir * 2) + ' ' + (bFootY + 1) + ' Z" fill="#1e293b" stroke="#94a3b8" stroke-width="1"/>' +
+      // brazo trasero
+      '<path d="M ' + (shX - dir * 2) + ' ' + (shY - 1) + ' L ' + be.x.toFixed(1) + ' ' + be.y.toFixed(1) + ' L ' + bhX + ' ' + (ropeY + 1) + '" fill="none" stroke="' + L.skin + '" stroke-width="' + (armW * 0.92) + '" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>' +
+      // cadera/glúteo apoyado en el suelo
+      '<ellipse cx="' + (hipX - dir * 4) + '" cy="' + (hipY + 4) + '" rx="' + (torsoW * 0.62) + '" ry="12" fill="' + L.shorts + '"/>' +
+      // torso reclinado
+      '<path d="' + torso + '" fill="' + L.jersey + '" stroke="' + L.jerseyDark + '" stroke-width="2" stroke-linejoin="round"/>' +
+      '<line x1="' + hipX + '" y1="' + hipY + '" x2="' + shX + '" y2="' + shY + '" stroke="' + L.accent + '" stroke-width="3.5" opacity="0.65" stroke-linecap="round"/>' +
+      // pierna delantera extendida
+      '<path d="M ' + (hipX + dir * 2) + ' ' + hipY + ' L ' + fKneeX + ' ' + fKneeY + '" fill="none" stroke="' + L.shorts + '" stroke-width="' + (legW * 1.06) + '" stroke-linecap="round"/>' +
+      '<path d="M ' + fKneeX + ' ' + fKneeY + ' L ' + fFootX + ' ' + fFootY + '" fill="none" stroke="' + L.skin + '" stroke-width="' + (legW * 0.84) + '" stroke-linecap="round"/>' +
+      '<line x1="' + (fKneeX + (fFootX - fKneeX) * 0.5) + '" y1="' + (fKneeY + (fFootY - fKneeY) * 0.5) + '" x2="' + fFootX + '" y2="' + fFootY + '" stroke="#f8fafc" stroke-width="' + (legW * 0.8) + '" stroke-linecap="round"/>' +
+      '<path d="M ' + (fFootX - dir * 2) + ' ' + (fFootY - 7) + ' L ' + (fFootX + dir * 16) + ' ' + (fFootY - 12) + ' L ' + (fFootX + dir * 18) + ' ' + (fFootY - 3) + ' L ' + (fFootX - dir * 2) + ' ' + (fFootY + 1) + ' Z" fill="#0f172a" stroke="' + L.accent + '" stroke-width="1.4"/>' +
+      // cuello y cabeza
+      '<line x1="' + shX + '" y1="' + shY + '" x2="' + (shX - dir * 4) + '" y2="' + (shY - 8) + '" stroke="' + L.skin + '" stroke-width="8.5" stroke-linecap="round"/>' +
+      '<circle cx="' + headX + '" cy="' + headY + '" r="13.5" fill="' + L.skin + '" stroke="rgba(15,23,42,0.35)" stroke-width="1.2"/>' +
+      hairFor(L, headX, headY, 1) +
+      '<path d="M ' + (headX + dir * 3) + ' ' + (headY - 3) + ' l ' + (dir * 6) + ' 2.5" stroke="#0f172a" stroke-width="1.8" stroke-linecap="round"/>' +
+      '<ellipse cx="' + (headX + dir * 7) + '" cy="' + (headY + 4) + '" rx="2.6" ry="2.2" fill="#7f1d1d"/>' +
+      '<line x1="' + (headX - dir * 11) + '" y1="' + (headY - 7) + '" x2="' + (headX + dir * 10) + ' " y2="' + (headY - 5) + '" stroke="' + L.jersey + '" stroke-width="3.2" stroke-linecap="round"/>' +
+      // brazo delantero hacia la cuerda
+      '<path d="M ' + (shX + dir * 2) + ' ' + (shY - 2) + ' L ' + fe.x.toFixed(1) + ' ' + fe.y.toFixed(1) + ' L ' + fhX + ' ' + (ropeY + 1) + '" fill="none" stroke="' + L.skin + '" stroke-width="' + armW + '" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '<circle cx="' + (fhX - dir * 6) + '" cy="' + (ropeY + 2) + '" r="4.6" fill="' + L.jersey + '" stroke="#fff" stroke-width="1"/>' +
+      '<circle cx="' + bhX + '" cy="' + (ropeY + 1) + '" r="5.5" fill="' + L.skin + '" stroke="#1e293b" stroke-width="1.3"/>' +
+      '<circle cx="' + fhX + '" cy="' + (ropeY + 1) + '" r="5.8" fill="' + L.skin + '" stroke="#1e293b" stroke-width="1.4"/>' +
+      '</g>';
+  }
+
+  function postureLabel(kind, side, hipX) {
+    if (kind !== 'stumbling' && kind !== 'fallen') return '';
+    const fallen = kind === 'fallen';
+    const text = fallen ? '💥 ¡AL SUELO! ARRASTRADO' : '⚠️ PIERDE APOYO';
+    const w = fallen ? 196 : 136;
+    // Colocar la etiqueta hacia el lado exterior del competidor para no cruzar la bandera central
+    let cx = side === 0 ? hipX - 40 : hipX + 40;
+    cx = clamp(cx, w / 2 + 8, 1000 - w / 2 - 8);
+    const y = fallen ? 134 : 150;
+    const fill = fallen ? 'rgba(127, 29, 29, 0.96)' : 'rgba(120, 53, 15, 0.95)';
+    const stroke = fallen ? '#f87171' : '#fbbf24';
+    return '<g class="posture-label"><rect x="' + (cx - w / 2) + '" y="' + y + '" width="' + w + '" height="24" rx="7" fill="' + fill + '" stroke="' + stroke + '" stroke-width="1.6"/>' +
+      '<text x="' + cx + '" y="' + (y + 16.5) + '" text-anchor="middle" fill="#fff7ed" font-size="12.5" font-weight="900">' + text + '</text></g>';
+  }
+
+  function pickPose(posture, cfg) {
+    if (posture === 'fallen') return drawFallen(cfg);
+    if (posture === 'stumbling') return drawStumbling(cfg);
+    return drawAthlete(cfg);
+  }
+
   function renderArenaSVG(state) {
     const s = state || {};
     const profA = s.profA || { name: 'Rojo', height: 180, weight: 85, skin: 2, sex: 'M' };
@@ -151,6 +335,7 @@
     const tacA = s.tacA || 'anchor', tacB = s.tacB || 'anchor';
     const surface = SURF_STYLE[s.surface] || SURF_STYLE.grass;
     const winner = s.winner != null ? s.winner : null;
+    const postureA = s.postureA || 'standing', postureB = s.postureB || 'standing';
 
     const groundY = 335, ropeY = 248;
     const flagX = 500 + pos * 80;
@@ -231,8 +416,9 @@
       '<rect x="' + (flagX - 36) + '" y="' + (ropeY - 44) + '" width="72" height="20" rx="6" fill="rgba(15,23,42,0.92)" stroke="#eab308" stroke-width="1.3"/>' +
       '<text x="' + flagX + '" y="' + (ropeY - 30) + '" text-anchor="middle" fill="#fde047" font-size="11.5" font-weight="800">' + fmtM(pos) + '</text>' +
       '</g>' +
-      drawAthlete({ prof: profA, side: 0, hipX: hipAX, ropeY, leanDeg: leanA, isLosing: pos > 0.65 && winner !== 0, isWinner: winner === 0, tactic: tacA, forceKgf: fA }) +
-      drawAthlete({ prof: profB, side: 1, hipX: hipBX, ropeY, leanDeg: leanB, isLosing: pos < -0.65 && winner !== 1, isWinner: winner === 1, tactic: tacB, forceKgf: fB }) +
+      pickPose(postureA, { prof: profA, side: 0, hipX: hipAX, ropeY, leanDeg: leanA, isLosing: pos > 0.65 && winner !== 0, isWinner: winner === 0, tactic: tacA, forceKgf: fA }) +
+      pickPose(postureB, { prof: profB, side: 1, hipX: hipBX, ropeY, leanDeg: leanB, isLosing: pos < -0.65 && winner !== 1, isWinner: winner === 1, tactic: tacB, forceKgf: fB }) +
+      postureLabel(postureA, 0, hipAX) + postureLabel(postureB, 1, hipBX) +
       '<rect x="190" y="10" width="620" height="40" rx="10" fill="' + bannerBg + '" stroke="' + bannerBorder + '" stroke-width="1.8"/>' +
       '<text x="500" y="35" text-anchor="middle" fill="#f8fafc" font-size="15.5" font-weight="800" letter-spacing="0.3">' + esc(bannerText) + '</text>' +
       '<rect x="16" y="370" width="375" height="28" rx="7" fill="rgba(15,23,42,0.88)" stroke="#ef4444" stroke-width="1.2"/>' +

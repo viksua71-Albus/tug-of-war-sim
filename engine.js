@@ -1,4 +1,4 @@
-/* Sogatira Sim 1v1 v1.0 — Motor biomecánico real de Sogatira 1v1 (Tug of War).
+/* Sogatira Sim 1v1 v1.1 — Motor biomecánico real de Sogatira 1v1 (Tug of War).
    Física de tracción continua (-4,0 m victoria Rojo a +4,0 m victoria Azul), fricción por superficie,
    3 fatigas musculares independientes (agarre, cuádriceps, espalda baja), táctica automática por fases,
    faltas oficiales TWIF (3 avisos = DQ), Supermatch Bo1/Bo3/Bo5 con cambio de lado y parte médico real. */
@@ -181,7 +181,8 @@
     return Math.max(18, raw * (1 - carryPenalty) * noise);
   }
 
-  function assessMedical(prof, anth, maxStrain, finalFat, pullCount, rng) {
+  function assessMedical(prof, anth, maxStrain, finalFat, pullCount, rng, falls) {
+    falls = falls || 0;
     const injuries = [];
     const lowGrip = 100 - finalFat.grip;
     const lowQuads = 100 - finalFat.quads;
@@ -229,6 +230,21 @@
       });
     }
 
+    // Contusiones / abrasiones por caídas al suelo y arrastre
+    if (falls > 0) {
+      const pInj = clamp(0.30 + (falls - 1) * 0.18, 0, 0.8) * ageRisk;
+      if (rng() < pInj) {
+        const sev = falls >= 2 && rng() < 0.5 ? 'moderada' : 'leve';
+        injuries.push({
+          zone: 'fall',
+          name: sev === 'moderada' ? 'Contusión por caída y abrasión por arrastre' : 'Abrasión en rodillas y cadera por caída al suelo',
+          severity: sev,
+          days: sev === 'moderada' ? 4 + Math.floor(rng() * 4) : 0,
+          damage: sev === 'moderada' ? 13 : 6
+        });
+      }
+    }
+
     const totalDays = injuries.reduce((a, b) => Math.max(a, b.days || 0), 0);
     const totalDamage = clamp(
       Math.round(injuries.reduce((a, b) => a + b.damage, 0) + (lowGrip + lowQuads + lowBack) * 0.04),
@@ -241,11 +257,32 @@
     };
   }
 
+  function postureMul(posture) {
+    if (posture === 'stumbling') return 0.55; // pierde ~45 % de tracción
+    if (posture === 'fallen') return 0.25;    // pierde ~75 % de fricción/tracción
+    return 1;
+  }
+
+  // Umbral de sobrecarga (kgf) a partir del cual el defensor empieza a perder estabilidad
+  function overloadThreshold(anth, fat, oppTac, oppAnth, surf) {
+    let thr = 26;
+    const leg = Math.min(fat.quads, fat.grip);
+    if (leg < 50) thr -= (50 - leg) * 0.16;
+    if (oppTac === 'surge') thr -= 4;
+    const massRatio = oppAnth.anchorMass / Math.max(30, anth.anchorMass);
+    if (massRatio > 1.2) thr -= (massRatio - 1.2) * 14;
+    thr -= (1 - anth.muBase) * 6;
+    thr += (surf.mu - 1) * 4;
+    return clamp(thr, 12, 32);
+  }
+
   function simulatePull(profA, profB, anthA, anthB, surf, fatA, fatB, pullNum, opts, rng) {
     const dt = 0.25, maxSec = 150;
     let pos = 0, vel = 0, t = 0;
     let tacA = 'grind', tacB = 'grind';
     let foulsA = 0, foulsB = 0, peakA = 0, peakB = 0, maxAdvA = 0, maxAdvB = 0;
+    const stA = { balance: 100, posture: 'standing', tIn: 0, falls: 0, foulFlagged: false };
+    const stB = { balance: 100, posture: 'standing', tIn: 0, falls: 0, foulFlagged: false };
     const dmgA = profA.career && profA.career.damage ? clamp(profA.career.damage * 0.0025, 0, 0.18) : 0;
     const dmgB = profB.career && profB.career.damage ? clamp(profB.career.damage * 0.0025, 0, 0.18) : 0;
     const sideBias = opts.switchSides && (pullNum % 2 === 0) ? -0.012 : 0.012;
@@ -254,6 +291,7 @@
     steps.push({
       t: 0, pos: 0, vel: 0, fA: 0, fB: 0, leanA: -14, leanB: 14,
       tacA: 'anchor', tacB: 'anchor', foulsA: 0, foulsB: 0,
+      postureA: 'standing', postureB: 'standing', balanceA: 100, balanceB: 100,
       fatA: { grip: Math.round(fatA.grip), quads: Math.round(fatA.quads), back: Math.round(fatA.back) },
       fatB: { grip: Math.round(fatB.grip), quads: Math.round(fatB.quads), back: Math.round(fatB.back) },
       event: '¡Tensen la cuerda! — ¡TIREN!'
@@ -275,8 +313,10 @@
 
       const leanBonusA = clamp(-pos / 4.0, -0.65, 0.85);
       const leanBonusB = clamp(pos / 4.0, -0.65, 0.85);
-      const fA = computePullForce(anthA, surf, fatA, tacA, leanBonusA, dmgA, rng) * (1 + sideBias);
-      const fB = computePullForce(anthB, surf, fatB, tacB, leanBonusB, dmgB, rng) * (1 - sideBias);
+      const rawA = computePullForce(anthA, surf, fatA, tacA, leanBonusA, dmgA, rng) * (1 + sideBias);
+      const rawB = computePullForce(anthB, surf, fatB, tacB, leanBonusB, dmgB, rng) * (1 - sideBias);
+      const fA = rawA * postureMul(stA.posture);
+      const fB = rawB * postureMul(stB.posture);
       if (fA > peakA) peakA = fA;
       if (fB > peakB) peakB = fB;
 
@@ -286,7 +326,8 @@
       let effNet = 0;
       if (Math.abs(netF) > staticThresh) effNet = Math.sign(netF) * (Math.abs(netF) - staticThresh);
       const accel = (effNet * 9.81) / (totalMass * 4.4);
-      vel = clamp(vel * 0.78 + accel * dt * surf.slipPenalty, -1.65, 1.65);
+      const anyFallen = stA.posture === 'fallen' || stB.posture === 'fallen';
+      vel = clamp(vel * 0.78 + accel * dt * surf.slipPenalty * (anyFallen ? 1.35 : 1), anyFallen ? -2.3 : -1.65, anyFallen ? 2.3 : 1.65);
       pos = clamp(pos + vel * dt, -WIN_DIST, WIN_DIST);
       if (-pos > maxAdvA) maxAdvA = -pos;
       if (pos > maxAdvB) maxAdvB = pos;
@@ -306,6 +347,57 @@
       fatB.back  = clamp(fatB.back  - dt * 1.05 * strainB * dMulB * (1 + Math.abs(pos) * 0.04), 0, 100);
 
       let stepEvent = null;
+      const evts = [];
+      // ---- Estabilidad y caída (balance 0–100) ----
+      const updStab = (st, myRaw, oppRaw, anth, fat, oppTac, oppAnth, name, side) => {
+        st.tIn += dt;
+        const overload = oppRaw - myRaw;
+        const thr = overloadThreshold(anth, fat, oppTac, oppAnth, surf);
+        if (st.posture === 'standing') {
+          if (overload > thr) st.balance -= Math.min(16, (overload - thr) * 0.42);
+          else st.balance += 7 * dt;
+        } else if (st.posture === 'stumbling') {
+          if (overload > thr * 0.6) st.balance -= Math.min(14, (overload - thr * 0.6) * 0.45);
+          else st.balance += 10 * dt;
+        } else {
+          st.balance -= 2 * dt;
+        }
+        st.balance = clamp(st.balance, 0, 100);
+        if (st.posture === 'standing' && st.balance < 40 && t > 1.0) {
+          st.posture = 'stumbling'; st.tIn = 0;
+          evts.push({ t, type: 'stumble', side, text: '⚠️ ' + name + ' pierde el apoyo (tropiezo)' });
+        } else if (st.posture === 'stumbling') {
+          if (st.tIn >= 1.0 && (st.balance < 15 || overload > thr + 14)) {
+            st.posture = 'fallen'; st.tIn = 0; st.falls++; st.foulFlagged = false;
+            evts.push({ t, type: 'fall', side, text: '💥 ¡' + name + ' CAE AL SUELO Y ES ARRASTRADO!' });
+          } else if (st.tIn >= 1.25 && st.balance >= 45 && overload < thr * 0.6) {
+            st.posture = 'standing'; st.tIn = 0;
+            evts.push({ t, type: 'recover', side, text: '✅ ' + name + ' recupera el apoyo' });
+          }
+        } else if (st.posture === 'fallen') {
+          const energy = Math.min(fat.quads, fat.grip);
+          if (st.tIn >= 1.75 && energy > 25 && overload < thr * 0.5) {
+            st.posture = 'stumbling'; st.tIn = 0; st.balance = 45;
+            evts.push({ t, type: 'recover', side, text: '🦵 ' + name + ' logra incorporarse de rodillas' });
+          }
+        }
+      };
+      updStab(stA, rawA, rawB, anthA, fatA, tacB, anthB, profA.name, 0);
+      updStab(stB, rawB, rawA, anthB, fatB, tacA, anthA, profB.name, 1);
+      // Falta TWIF por permanecer caído/sentado en el suelo más de ~1,8 s
+      const fallFoul = (st, name, side) => {
+        if (st.posture !== 'fallen' || st.tIn < 1.8 || st.foulFlagged) return;
+        st.foulFlagged = true;
+        if (side === 0) foulsA++; else foulsB++;
+        const cnt = side === 0 ? foulsA : foulsB;
+        const ft = FOUL_TYPES[rng() < 0.6 ? 0 : 1];
+        const txt = '⚠️ Aviso ' + cnt + '/3 a ' + name + ': ' + ft.short + ' (caído al suelo)';
+        evts.push({ t, type: 'foul', side, foul: ft.id, count: cnt, text: txt });
+        if (cnt >= 3) { winner = 1 - side; dqBy = side; method = 'Descalificación (3 faltas · ' + ft.short + ')'; }
+      };
+      if (winner === null) { fallFoul(stA, profA.name, 0); fallFoul(stB, profB.name, 1); }
+      if (evts.length) { evts.forEach((e) => events.push(e)); stepEvent = evts.map((e) => e.text).join(' · '); }
+
       const foulRiskA = ((100 - fatA.quads) * 0.00018 + (pos > 1.2 ? 0.0032 : 0.0005)) * (1.12 - profA.exp * 0.035);
       const foulRiskB = ((100 - fatB.quads) * 0.00018 + (pos < -1.2 ? 0.0032 : 0.0005)) * (1.12 - profB.exp * 0.035);
 
@@ -333,6 +425,7 @@
 
       steps.push({
         t, pos: round2(pos), vel: round2(vel), fA: round1(fA), fB: round1(fB),
+        postureA: stA.posture, postureB: stB.posture, balanceA: Math.round(stA.balance), balanceB: Math.round(stB.balance),
         leanA, leanB, tacA, tacB, foulsA, foulsB,
         fatA: { grip: Math.round(fatA.grip), quads: Math.round(fatA.quads), back: Math.round(fatA.back) },
         fatB: { grip: Math.round(fatB.grip), quads: Math.round(fatB.quads), back: Math.round(fatB.back) },
@@ -348,6 +441,7 @@
     return {
       pullNum, winner, method, dqBy, durationSec: round1(t), finalPos: round2(pos),
       peakA: round1(peakA), peakB: round1(peakB), foulsA, foulsB, comeback,
+      fallsA: stA.falls, fallsB: stB.falls,
       switchedSide: !!(opts.switchSides && pullNum % 2 === 0), steps, events
     };
   }
@@ -364,6 +458,7 @@
     const fatA = { grip: 100, quads: 100, back: 100 };
     const fatB = { grip: 100, quads: 100, back: 100 };
     let peakA = 0, peakB = 0, totalDur = 0, totalFouls = 0, anyComeback = false, anyDQ = false;
+    let fallsA = 0, fallsB = 0;
 
     let pullNum = 0;
     while (scoreA < targetWins && scoreB < targetWins && pullNum < (opts.bestOf || 3)) {
@@ -385,6 +480,7 @@
       totalFouls += pr.foulsA + pr.foulsB;
       if (pr.comeback) anyComeback = true;
       if (pr.dqBy !== null) anyDQ = true;
+      fallsA += pr.fallsA; fallsB += pr.fallsB;
     }
 
     const winner = scoreA >= scoreB ? 0 : 1;
@@ -392,8 +488,8 @@
     const loserName = winner === 0 ? profB.name : profA.name;
     const lastPull = pulls[pulls.length - 1];
     const fastestPull = pulls.reduce((best, p) => (!best || p.durationSec < best.durationSec ? p : best), null);
-    const medA = assessMedical(profA, anthA, peakA, fatA, pulls.length, rng);
-    const medB = assessMedical(profB, anthB, peakB, fatB, pulls.length, rng);
+    const medA = assessMedical(profA, anthA, peakA, fatA, pulls.length, rng, fallsA);
+    const medB = assessMedical(profB, anthB, peakB, fatB, pulls.length, rng, fallsB);
     const sweep = (scoreA === targetWins && scoreB === 0) || (scoreB === targetWins && scoreA === 0);
 
     return {
@@ -408,7 +504,7 @@
         fastestPullSec: fastestPull ? fastestPull.durationSec : round1(totalDur),
         peakA: round1(peakA), peakB: round1(peakB), totalFouls,
         comeback: anyComeback || (pulls.length >= 3 && pulls[0].winner !== winner),
-        anyDQ, surface: surf.id, surfaceName: surf.short, bestOf: opts.bestOf
+        anyDQ, fallsA, fallsB, surface: surf.id, surfaceName: surf.short, bestOf: opts.bestOf
       },
       medical: [medA, medB]
     };

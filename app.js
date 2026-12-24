@@ -98,7 +98,7 @@
       state.h2h = h2h && typeof h2h === 'object' ? h2h : {};
       state.belt = belt || null;
       state.medSusp = medSusp && typeof medSusp === 'object' ? medSusp : {};
-      state.countdown = Object.assign(CD.defaultState(), countdown || {});
+      state.countdown = CD.normalize(countdown || null);
       state.nextEdition = Number(nextEd) || 1;
     } catch (e) {
       console.warn('IndexedDB fallback:', e);
@@ -298,8 +298,10 @@
     }
     am.history.push({ t: st.t, pos: st.pos, fA: st.fA, fB: st.fB });
     if (st.event && !frame.isFirst) {
-      appendLog('[' + st.t.toFixed(1) + 's] ' + st.event, st.event.includes('Aviso') ? 'foul' : '');
-      if (st.event.includes('Aviso')) AUDIO.playFoul();
+      const isFoul = st.event.includes('Aviso');
+      const isFall = st.event.includes('CAE AL SUELO') || st.event.includes('pierde el apoyo');
+      appendLog('[' + st.t.toFixed(1) + 's] ' + st.event, isFoul ? 'foul' : (isFall ? 'fall' : ''));
+      if (isFoul) AUDIO.playFoul();
     }
     if (am.ptr % 12 === 0 && (st.fA + st.fB) > 160) AUDIO.playRopeCreak();
 
@@ -313,6 +315,7 @@
     $('#arena-wrap').innerHTML = ARENA.renderArenaSVG({
       profA: am.profA, profB: am.profB, pos: st.pos, fA: st.fA, fB: st.fB,
       leanA: st.leanA, leanB: st.leanB, tacA: st.tacA, tacB: st.tacB,
+      postureA: st.postureA, postureB: st.postureB, balanceA: st.balanceA, balanceB: st.balanceB,
       surface: am.res.opts.surface, winner: frame.pullWinner
     });
     $('#telemetry-wrap').innerHTML = ARENA.renderTelemetrySVG(am.history);
@@ -384,7 +387,7 @@
       return '<div class="med-item">🏥 <b>' + esc(name) + '</b>: ' + m.injuries.map((i) => esc(i.name) + (i.days ? ' (' + i.days + ' días baja)' : '')).join(' · ') + '</div>';
     };
     $('#verdict-box').innerHTML = '<div class="verdict-head">🏆 GANA ' + esc(s.winnerName.toUpperCase()) + ' (' + s.scores[0] + '–' + s.scores[1] + ')</div>' +
-      '<div class="small-txt muted">Método: ' + esc(s.method) + ' · Duración total: ' + s.durationSec + ' s · Pico kgf: 🔴 ' + s.peakA + ' vs 🔵 ' + s.peakB + ' · ELO: ' + (dElo.deltaA >= 0 ? '+' : '') + dElo.deltaA + ' / ' + (dElo.deltaB >= 0 ? '+' : '') + dElo.deltaB + '</div>' +
+      '<div class="small-txt muted">Método: ' + esc(s.method) + ' · Duración total: ' + s.durationSec + ' s · Pico kgf: 🔴 ' + s.peakA + ' vs 🔵 ' + s.peakB + ' · Caídas al suelo: 🔴 ' + (s.fallsA || 0) + ' / 🔵 ' + (s.fallsB || 0) + ' · ELO: ' + (dElo.deltaA >= 0 ? '+' : '') + dElo.deltaA + ' / ' + (dElo.deltaB >= 0 ? '+' : '') + dElo.deltaB + '</div>' +
       fmtMed(am.profA.name, mA) + fmtMed(am.profB.name, mB);
   }
 
@@ -428,14 +431,46 @@
   }
 
   // ==================== TORNEO ====================
-  function renderPPVBox() {
+  let ppvHandlersBound = false;
+  function bindPPVHandlers(w) {
+    if (ppvHandlersBound) return;
+    ppvHandlersBound = true;
+    w.addEventListener('click', (ev) => {
+      const b = ev.target.closest('button');
+      if (!b) return;
+      const cd = state.countdown;
+      if (b.id === 'btn-ppv-fs') { if (w.requestFullscreen) w.requestFullscreen().catch(() => {}); return; }
+      if (b.id === 'btn-ppv-15m') {
+        const base = cd.scheduled && cd.targetTs > Date.now() ? cd.targetTs : Date.now();
+        cd.targetTs = base + 15 * 60000; cd.scheduled = true;
+        const v = CD.madridInputValues(cd.targetTs); cd.dateStr = v.date; cd.timeStr = v.time;
+        saveMetaAll(); renderPPVBox(true);
+        return;
+      }
+      if (b.id === 'btn-ppv-now') { cd.targetTs = Date.now() - 1000; cd.scheduled = true; saveMetaAll(); renderPPVBox(true); return; }
+      if (b.id === 'btn-ppv-clear') { cd.scheduled = false; cd.targetTs = null; saveMetaAll(); renderPPVBox(true); return; }
+      if (b.id === 'btn-ppv-schedule') {
+        const title = ($('#ppv-in-title').value || '').trim();
+        const d = $('#ppv-in-date').value, t = $('#ppv-in-time').value;
+        const msg = $('#ppv-sched-msg');
+        const ts = CD.madridToUtcTs(d, t);
+        if (ts == null) { msg.textContent = 'Elige una fecha y una hora peninsular válidas.'; msg.className = 'ppv-sched-msg err'; return; }
+        if (title) cd.title = title;
+        cd.dateStr = d; cd.timeStr = t; cd.targetTs = ts; cd.scheduled = true;
+        saveMetaAll();
+        renderPPVBox(true);
+        const m2 = $('#ppv-sched-msg');
+        if (m2) { m2.textContent = '✅ Programada: ' + CD.formatMadrid(ts) + (ts <= Date.now() ? ' (ya ha comenzado)' : ''); m2.className = 'ppv-sched-msg ok'; }
+      }
+    });
+  }
+
+  function renderPPVBox(force) {
     const w = $('#ppv-countdown-wrap');
     if (!w) return;
-    w.innerHTML = CD.renderBoxHTML(state.countdown, Date.now());
-    const bFs = $('#btn-ppv-fs'), b15 = $('#btn-ppv-15m'), bNow = $('#btn-ppv-now');
-    if (bFs) bFs.onclick = () => { if (w.requestFullscreen) w.requestFullscreen().catch(() => {}); };
-    if (b15) b15.onclick = () => { state.countdown.targetTs = Date.now() + 15 * 60000; saveMetaAll(); renderPPVBox(); };
-    if (bNow) bNow.onclick = () => { state.countdown.targetTs = Date.now() - 1000; saveMetaAll(); renderPPVBox(); };
+    bindPPVHandlers(w);
+    if (force || !w.querySelector('.ppv-box')) w.innerHTML = CD.renderBoxHTML(state.countdown, Date.now());
+    else CD.tick(w, state.countdown, Date.now());
   }
 
   function renderTourney() {

@@ -1,4 +1,4 @@
-# Sogatira Sim 1v1 (v1.0)
+# Sogatira Sim 1v1 (v1.1)
 
 Simulador web estático (PWA para PC, español de España, sin micrófono) de **Sogatira 1 contra 1 (Tug of War)** con motor biomecánico real de tracción, agarre y fricción por superficie.
 
@@ -10,3 +10,7 @@ Simulador web estático (PWA para PC, español de España, sin micrófono) de **
 
 ## Demo en vivo
 https://viksua71-albus.github.io/tug-of-war-sim/
+
+## Novedades v1.1
+- **Programador manual de la cuenta atrás PPV** (pestaña Torneo): título, fecha y hora peninsular (`Europe/Madrid`, CET/CEST real), botón «📅 Programar», accesos rápidos y «✖ Quitar / Sin fecha». Persistente en IndexedDB y en Exportar/Importar JSON, sin parpadeos.
+- **Estabilidad y caída al suelo**: `balance` 0–100 y postura `standing` / `stumbling` / `fallen`. Si el rival supera claramente la resistencia del defensor, este tropieza (rodilla al suelo, −45 % de tracción) y puede caer y ser arrastrado (−75 % de tracción), con posible falta TWIF por seguir en el suelo, registro en directo, `fallsA`/`fallsB` y riesgo de contusión/abrasión en el parte médico.
