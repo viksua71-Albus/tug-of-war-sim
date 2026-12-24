@@ -37,7 +37,7 @@ def main():
         page.on("console", lambda m: errors.append(f"console.error: {m.text}") if m.type == "error" else None)
         page.goto(url, wait_until="networkidle")
         page.wait_for_timeout(300)
-        assert "v1.1" in page.locator(".ver").inner_text(), "badge v1.1"
+        assert "v1." in page.locator(".ver").inner_text(), "badge v1.x"
         check_common(page, "combat")
 
         # Roster

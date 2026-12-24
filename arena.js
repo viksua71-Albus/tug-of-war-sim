@@ -1,4 +1,4 @@
-/* Sogatira Sim 1v1 v1.1 — Escenario SVG proporcionado y telemetría en vivo.
+/* Sogatira Sim 1v1 v1.2 — Escenario SVG proporcionado y telemetría en vivo.
    Proporciones humanas reales con cinemática inversa de 2 huesos (húmero/antebrazo) sin estiramientos,
    inclinación dinámica realista, cuerda tensa con bandera central, líneas de victoria (-4 m / +4 m)
    y cartel superior completamente despejado de las cabezas. */
@@ -303,6 +303,48 @@
       '</g>';
   }
 
+  function weatherOverlay(weather, groundY) {
+    if (weather === 'rain') {
+      let drops = '<g class="weather-rain" opacity="0.45">';
+      for (let i = 0; i < 36; i++) {
+        const x = (i * 29 + 14) % 990;
+        const y = 55 + ((i * 53) % (groundY - 70));
+        drops += '<line x1="' + x + '" y1="' + y + '" x2="' + (x - 6) + '" y2="' + (y + 18) + '" stroke="#7dd3fc" stroke-width="1.3" stroke-linecap="round"/>';
+      }
+      drops += '<rect x="0" y="' + groundY + '" width="1000" height="8" fill="rgba(56,189,248,0.22)"/></g>';
+      return drops;
+    }
+    if (weather === 'mud') {
+      return '<g class="weather-mud" data-weather="mud">' +
+        '<rect x="0" y="' + groundY + '" width="1000" height="75" fill="rgba(69,26,3,0.68)"/>' +
+        '<ellipse cx="220" cy="' + (groundY + 12) + '" rx="95" ry="9" fill="#451a03" opacity="0.85"/>' +
+        '<ellipse cx="430" cy="' + (groundY + 18) + '" rx="120" ry="11" fill="#3b1502" opacity="0.82"/>' +
+        '<ellipse cx="670" cy="' + (groundY + 14) + '" rx="110" ry="10" fill="#451a03" opacity="0.85"/>' +
+        '<ellipse cx="860" cy="' + (groundY + 19) + '" rx="80" ry="8" fill="#3b1502" opacity="0.78"/>' +
+        '<circle cx="310" cy="' + (groundY - 2) + '" r="3.5" fill="#78350f"/>' +
+        '<circle cx="560" cy="' + (groundY - 3) + '" r="4" fill="#78350f"/>' +
+        '<circle cx="745" cy="' + (groundY - 2) + '" r="3" fill="#92400e"/>' +
+        '</g>';
+    }
+    return '';
+  }
+
+  function ropeSlipFX(active, side, hipX, ropeY) {
+    if (!active) return '';
+    const dir = side === 0 ? 1 : -1;
+    const hx = hipX + dir * 24;
+    const cx = clamp(side === 0 ? hipX - 20 : hipX + 20, 108, 892);
+    return '<g class="rope-slip-fx" data-rope-slip="' + side + '">' +
+      '<ellipse cx="' + hx + '" cy="' + ropeY + '" rx="24" ry="11" fill="rgba(249,115,22,0.42)"/>' +
+      '<line x1="' + (hx - 18) + '" y1="' + (ropeY - 12) + '" x2="' + (hx + 18) + '" y2="' + (ropeY - 6) + '" stroke="#fde047" stroke-width="2.2" stroke-linecap="round"/>' +
+      '<line x1="' + (hx - 16) + '" y1="' + (ropeY + 12) + '" x2="' + (hx + 16) + '" y2="' + (ropeY + 6) + '" stroke="#fb923c" stroke-width="2.2" stroke-linecap="round"/>' +
+      '<circle cx="' + (hx - 12) + '" cy="' + (ropeY - 16) + '" r="3" fill="#fde047"/>' +
+      '<circle cx="' + (hx + 14) + '" cy="' + (ropeY - 14) + '" r="2.5" fill="#fb923c"/>' +
+      '<rect x="' + (cx - 102) + '" y="114" width="204" height="24" rx="7" fill="rgba(154,52,18,0.96)" stroke="#fb923c" stroke-width="1.6"/>' +
+      '<text x="' + cx + '" y="130.5" text-anchor="middle" fill="#fff7ed" font-size="12" font-weight="900">🔥 ¡RESBALÓN DE CUERDA!</text>' +
+      '</g>';
+  }
+
   function postureLabel(kind, side, hipX) {
     if (kind !== 'stumbling' && kind !== 'fallen') return '';
     const fallen = kind === 'fallen';
@@ -336,6 +378,12 @@
     const surface = SURF_STYLE[s.surface] || SURF_STYLE.grass;
     const winner = s.winner != null ? s.winner : null;
     const postureA = s.postureA || 'standing', postureB = s.postureB || 'standing';
+    const weather = s.weather || 'dry';
+    const startPhase = s.startPhase || null;
+    const reviewActive = !!s.reviewActive;
+    const reviewReason = s.reviewReason || '';
+    const replaySpeed = s.replaySpeed || null;
+    const ropeSlipA = !!s.ropeSlipA, ropeSlipB = !!s.ropeSlipB;
 
     const groundY = 335, ropeY = 248;
     const flagX = 500 + pos * 80;
@@ -346,7 +394,22 @@
 
     let bannerBg = 'rgba(15, 23, 42, 0.92)', bannerBorder = '#475569';
     let bannerText = '⚖️ CENTRO · CUERDA EQUILIBRADA (' + fmtM(pos) + ')';
-    if (winner === 0) {
+    if (reviewActive) {
+      bannerBg = 'rgba(120, 53, 15, 0.97)'; bannerBorder = '#facc15';
+      bannerText = '📺 REVISIÓN ARBITRAL EN CURSO · SIN VEREDICTO';
+    } else if (startPhase === 'grip') {
+      bannerBg = 'rgba(30, 41, 59, 0.95)'; bannerBorder = '#eab308';
+      bannerText = '✊ PROTOCOLO ARBITRAL · ¡COJAN CUERDA!';
+    } else if (startPhase === 'tension') {
+      bannerBg = 'rgba(133, 77, 14, 0.95)'; bannerBorder = '#facc15';
+      bannerText = '⚡ PROTOCOLO ARBITRAL · ¡TENSEN LA CUERDA!';
+    } else if (startPhase === 'false_start') {
+      bannerBg = 'rgba(153, 27, 27, 0.96)'; bannerBorder = '#fbbf24';
+      bannerText = '🚨 ¡SALIDA EN FALSO! · AVISO TWIF · SE REINICIA';
+    } else if (startPhase === 'go') {
+      bannerBg = 'rgba(20, 83, 45, 0.95)'; bannerBorder = '#4ade80';
+      bannerText = '🟢 ¡TIREN! · SALIDA OFICIAL';
+    } else if (winner === 0) {
       bannerBg = 'rgba(153, 27, 27, 0.95)'; bannerBorder = '#f87171';
       bannerText = '🏆 ¡VICTORIA! ' + profA.name.toUpperCase() + ' CRUZA LOS 4,0 m';
     } else if (winner === 1) {
@@ -392,8 +455,9 @@
       '<rect x="0" y="0" width="1000" height="' + groundY + '" fill="url(#skyGrad)"/>' +
       '<ellipse cx="220" cy="70" rx="180" ry="60" fill="rgba(239,68,68,0.06)"/>' +
       '<ellipse cx="780" cy="70" rx="180" ry="60" fill="rgba(56,189,248,0.06)"/>' +
-      '<text x="500" y="76" text-anchor="middle" fill="#64748b" font-size="10.5" font-weight="700" letter-spacing="2.2">' + surface.label + '</text>' +
+      (reviewActive ? '' : '<text x="500" y="76" text-anchor="middle" fill="#94a3b8" font-size="10.5" font-weight="700" letter-spacing="2.0">' + surface.label + (weather === 'mud' ? ' · 🟤 BARRO INTENSO' : (weather === 'rain' ? ' · 🌧️ LLUVIA / MOJADO' : '')) + '</text>') +
       '<rect x="0" y="' + groundY + '" width="1000" height="' + (410 - groundY) + '" fill="url(#groundGrad)"/>' +
+      weatherOverlay(weather, groundY) +
       '<rect x="0" y="' + groundY + '" width="1000" height="4" fill="rgba(255,255,255,0.18)"/>' +
       '<rect x="0" y="' + groundY + '" width="180" height="44" fill="rgba(239,68,68,' + (0.14 + redGlow * 0.45).toFixed(2) + ')"/>' +
       '<rect x="820" y="' + groundY + '" width="180" height="44" fill="rgba(56,189,248,' + (0.14 + blueGlow * 0.45).toFixed(2) + ')"/>' +
@@ -419,6 +483,9 @@
       pickPose(postureA, { prof: profA, side: 0, hipX: hipAX, ropeY, leanDeg: leanA, isLosing: pos > 0.65 && winner !== 0, isWinner: winner === 0, tactic: tacA, forceKgf: fA }) +
       pickPose(postureB, { prof: profB, side: 1, hipX: hipBX, ropeY, leanDeg: leanB, isLosing: pos < -0.65 && winner !== 1, isWinner: winner === 1, tactic: tacB, forceKgf: fB }) +
       postureLabel(postureA, 0, hipAX) + postureLabel(postureB, 1, hipBX) +
+      ropeSlipFX(ropeSlipA, 0, hipAX, ropeY) + ropeSlipFX(ropeSlipB, 1, hipBX, ropeY) +
+      (reviewActive ? '<g class="review-overlay" data-review="1"><rect x="' + (flagX - 48) + '" y="' + (ropeY - 56) + '" width="96" height="108" rx="10" fill="none" stroke="#facc15" stroke-width="2.4" stroke-dasharray="7 4"/>' + (reviewReason ? '<rect x="280" y="54" width="440" height="22" rx="6" fill="rgba(15,23,42,0.92)" stroke="#eab308" stroke-width="1"/><text x="500" y="69" text-anchor="middle" fill="#fde047" font-size="11" font-weight="700">' + esc(reviewReason) + '</text>' : '') + '</g>' : '') +
+      (replaySpeed ? '<g class="replay-badge" data-replay="' + replaySpeed + '"><rect x="14" y="14" width="160" height="32" rx="8" fill="rgba(185,28,28,0.95)" stroke="#fca5a5" stroke-width="1.6"/><text x="94" y="34.5" text-anchor="middle" fill="#fff" font-size="13" font-weight="900">🔴 REPLAY ' + String(replaySpeed).replace('.', ',') + '×</text></g>' : '') +
       '<rect x="190" y="10" width="620" height="40" rx="10" fill="' + bannerBg + '" stroke="' + bannerBorder + '" stroke-width="1.8"/>' +
       '<text x="500" y="35" text-anchor="middle" fill="#f8fafc" font-size="15.5" font-weight="800" letter-spacing="0.3">' + esc(bannerText) + '</text>' +
       '<rect x="16" y="370" width="375" height="28" rx="7" fill="rgba(15,23,42,0.88)" stroke="#ef4444" stroke-width="1.2"/>' +

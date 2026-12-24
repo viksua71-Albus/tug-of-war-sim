@@ -1,4 +1,4 @@
-# Sogatira Sim 1v1 (v1.1)
+# Sogatira Sim 1v1 (v1.2)
 
 Simulador web estático (PWA para PC, español de España, sin micrófono) de **Sogatira 1 contra 1 (Tug of War)** con motor biomecánico real de tracción, agarre y fricción por superficie.
 
@@ -11,6 +11,13 @@ Simulador web estático (PWA para PC, español de España, sin micrófono) de **
 ## Demo en vivo
 https://viksua71-albus.github.io/tug-of-war-sim/
 
-## Novedades v1.1
+## Novedades v1.2
 - **Programador manual de la cuenta atrás PPV** (pestaña Torneo): título, fecha y hora peninsular (`Europe/Madrid`, CET/CEST real), botón «📅 Programar», accesos rápidos y «✖ Quitar / Sin fecha». Persistente en IndexedDB y en Exportar/Importar JSON, sin parpadeos.
 - **Estabilidad y caída al suelo**: `balance` 0–100 y postura `standing` / `stumbling` / `fallen`. Si el rival supera claramente la resistencia del defensor, este tropieza (rodilla al suelo, −45 % de tracción) y puede caer y ser arrastrado (−75 % de tracción), con posible falta TWIF por seguir en el suelo, registro en directo, `fallsA`/`fallsB` y riesgo de contusión/abrasión en el parte médico.
+
+## Novedades v1.2
+- **Protocolo arbitral de salida y salidas en falso:** secuencia oficial `¡COJAN CUERDA! → ¡TENSEN! → ¡TIREN!`, salidas en falso como aviso TWIF (3 = DQ) e impulso inicial por mejor reacción.
+- **Deslizamiento de cuerda (*Rope Slip*) y desgaste de palma (`palmWear`):** pérdida brusca de `0,30–0,75 m`, efecto visual de fricción en manos, desgaste de palma persistente entre tirones (barra «✋ Palma» en HUD) y riesgo real de abrasión palmar.
+- **Colapso muscular (*Burnout*):** al caer cualquier fatiga por debajo del 20 %, fuerza cambio a *Anclaje defensivo* (y en cuádriceps provoca pérdida de estabilidad).
+- **Revisión arbitral en directo sin spoilers (`📺 REVISIÓN ARBITRAL EN CURSO`):** en finales milimétricos o 3.er aviso TWIF dudoso, bloquea marcador, veredicto y parte médico hasta el dictamen oficial.
+- **Clima/Terreno (`Seco` / `Lluvia` / `Barro intenso`) y Replay a cámara lenta (`0,25×` / `0,5×`):** modifica la fricción `μ` y el escenario SVG, con repetición en vivo de los últimos segundos decisivos sin alterar el resultado.

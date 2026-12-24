@@ -1,4 +1,4 @@
-/* Sogatira Sim 1v1 v1.0 — Audio Web Audio sutil y locutor en español solo de salida (sin micrófono). */
+/* Sogatira Sim 1v1 v1.2 — Audio Web Audio sutil y locutor en español solo de salida (sin micrófono). */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.TAudio = factory();
@@ -30,6 +30,8 @@
   }
   function playWhistle() { tone(2650, 0.24, 'sine', 0.07, 2780); setTimeout(() => tone(2720, 0.32, 'sine', 0.08, 2560), 260); }
   function playRopeCreak() { tone(145, 0.14, 'triangle', 0.04, 108); }
+  function playRopeSlip() { tone(880, 0.18, 'sawtooth', 0.05, 240); }
+  function playReviewBeep() { tone(660, 0.12, 'sine', 0.05); setTimeout(() => tone(880, 0.16, 'sine', 0.05), 140); }
   function playFoul() { tone(320, 0.18, 'sawtooth', 0.06, 210); setTimeout(() => tone(220, 0.22, 'sawtooth', 0.06, 170), 190); }
   function playWin() { tone(523.25, 0.16, 'triangle', 0.08); setTimeout(() => tone(659.25, 0.16, 'triangle', 0.08), 140); setTimeout(() => tone(783.99, 0.38, 'triangle', 0.09), 280); }
   function speak(text) {
@@ -39,6 +41,6 @@
   return {
     setSfx: (v) => { sfxOn = !!v; }, isSfx: () => sfxOn,
     setVoice: (v) => { voiceOn = !!v; if (!voiceOn && typeof window !== 'undefined' && window.speechSynthesis) window.speechSynthesis.cancel(); },
-    isVoice: () => voiceOn, playWhistle, playRopeCreak, playFoul, playWin, speak
+    isVoice: () => voiceOn, playWhistle, playRopeCreak, playRopeSlip, playReviewBeep, playFoul, playWin, speak
   };
 });

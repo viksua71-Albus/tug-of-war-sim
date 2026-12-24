@@ -4,17 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0b0e14">
-  <meta name="description" content="Sogatira Sim 1v1 v1.1 — Simulador biomecánico de sogatira 1 contra 1 con física de tracción, agarre, fricción por superficie, torneos TWIF, ELO, parte médico en tiempo real y Salón de la Fama.">
+  <meta name="description" content="Sogatira Sim 1v1 v1.2 — Simulador biomecánico de sogatira 1 contra 1 con física de tracción, agarre, fricción por superficie, torneos TWIF, ELO, parte médico en tiempo real y Salón de la Fama.">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
-  <title>Sogatira Sim 1v1 v1.1 · Simulador de tracción y torneos TWIF</title>
-  <link rel="stylesheet" href="styles.css?v=1.1">
+  <title>Sogatira Sim 1v1 v1.2 · Simulador de tracción y torneos TWIF</title>
+  <link rel="stylesheet" href="styles.css?v=1.2">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="brand-ico">🪢</span>
-      <div><b>SOGATIRA</b> <span class="brand-sub">SIM 1v1</span> <span class="ver">v1.1</span></div>
+      <div><b>SOGATIRA</b> <span class="brand-sub">SIM 1v1</span> <span class="ver">v1.2</span></div>
     </div>
     <nav class="tabs" id="tabs-top" aria-label="Secciones">
       <button class="tab" data-view="setup" type="button">Competidores</button>
@@ -106,6 +106,13 @@
               <option value="sand">Tierra / Arena compacta (μ 0,88)</option>
             </select>
           </label>
+          <label>Clima / Terreno
+            <select id="sel-weather">
+              <option value="dry">☀️ Seco (μ ×1,00)</option>
+              <option value="rain">🌧️ Lluvia / Mojado (μ ×0,80)</option>
+              <option value="mud">🟤 Barro intenso (μ ×0,64)</option>
+            </select>
+          </label>
           <label>Formato
             <select id="sel-bestof">
               <option value="1">Rápido (1 tirón)</option>
@@ -126,6 +133,9 @@
           <button type="button" class="btn primary" id="btn-start-match">🪢 Tirar en directo</button>
           <button type="button" class="btn ghost" id="btn-pause-match" disabled>⏸ Pausa</button>
           <button type="button" class="btn ghost" id="btn-skip-match" disabled>⏭ Ir al final</button>
+          <button type="button" class="btn ghost hidden" id="btn-replay-05">⏪ Replay 0,5×</button>
+          <button type="button" class="btn ghost hidden" id="btn-replay-025">⏪ Replay 0,25×</button>
+          <button type="button" class="btn danger small hidden" id="btn-replay-stop">⏹ Parar</button>
           <button type="button" class="btn ghost" id="btn-dl-poster">🖼 Póster PNG</button>
           <button type="button" class="btn warn hidden" id="btn-back-tourney">← Volver al Torneo</button>
         </div>
@@ -164,11 +174,15 @@
               <div class="fat-row"><span>Agarre</span><div class="bar"><i id="bar-a-grip" style="width:100%"></i></div><b id="val-a-grip">100%</b></div>
               <div class="fat-row"><span>Cuádriceps</span><div class="bar"><i id="bar-a-quads" style="width:100%"></i></div><b id="val-a-quads">100%</b></div>
               <div class="fat-row"><span>Lumbar</span><div class="bar"><i id="bar-a-back" style="width:100%"></i></div><b id="val-a-back">100%</b></div>
+              <div class="fat-row palm-row"><span>✋ Palma</span><div class="bar palm"><i id="bar-a-palm" style="width:0%"></i></div><b id="val-a-palm">0%</b></div>
+              <div class="burnout-row" id="burn-a"></div>
             </div>
             <div class="fat-col blue">
               <div class="fat-row"><span>Agarre</span><div class="bar"><i id="bar-b-grip" style="width:100%"></i></div><b id="val-b-grip">100%</b></div>
               <div class="fat-row"><span>Cuádriceps</span><div class="bar"><i id="bar-b-quads" style="width:100%"></i></div><b id="val-b-quads">100%</b></div>
               <div class="fat-row"><span>Lumbar</span><div class="bar"><i id="bar-b-back" style="width:100%"></i></div><b id="val-b-back">100%</b></div>
+              <div class="fat-row palm-row"><span>✋ Palma</span><div class="bar palm"><i id="bar-b-palm" style="width:0%"></i></div><b id="val-b-palm">0%</b></div>
+              <div class="burnout-row" id="burn-b"></div>
             </div>
           </div>
           <!-- Gráfica de telemetría en vivo -->
@@ -272,6 +286,13 @@
               <option value="sand">Tierra / Arena</option>
             </select>
           </label>
+          <label>Clima / Terreno
+            <select id="t-weather">
+              <option value="dry">☀️ Seco</option>
+              <option value="rain">🌧️ Lluvia / Mojado</option>
+              <option value="mud">🟤 Barro intenso</option>
+            </select>
+          </label>
           <label>Rondas / Final
             <select id="t-bestof">
               <option value="3">Bo3 (Final Bo5)</option>
@@ -335,20 +356,20 @@
   <!-- Modal Ficha de Competidor -->
   <div id="profile-modal" class="modal hidden" role="dialog" aria-modal="true"></div>
 
-  <script src="db.js?v=1.1"></script>
-  <script src="engine.js?v=1.1"></script>
-  <script src="arena.js?v=1.1"></script>
-  <script src="faces.js?v=1.1"></script>
-  <script src="audio.js?v=1.1"></script>
-  <script src="bulk.js?v=1.1"></script>
-  <script src="countdown.js?v=1.1"></script>
-  <script src="elo.js?v=1.1"></script>
-  <script src="career.js?v=1.1"></script>
-  <script src="tourney.js?v=1.1"></script>
-  <script src="hof.js?v=1.1"></script>
-  <script src="profile.js?v=1.1"></script>
-  <script src="compare.js?v=1.1"></script>
-  <script src="broadcast.js?v=1.1"></script>
-  <script src="app.js?v=1.1"></script>
+  <script src="db.js?v=1.2"></script>
+  <script src="engine.js?v=1.2"></script>
+  <script src="arena.js?v=1.2"></script>
+  <script src="faces.js?v=1.2"></script>
+  <script src="audio.js?v=1.2"></script>
+  <script src="bulk.js?v=1.2"></script>
+  <script src="countdown.js?v=1.2"></script>
+  <script src="elo.js?v=1.2"></script>
+  <script src="career.js?v=1.2"></script>
+  <script src="tourney.js?v=1.2"></script>
+  <script src="hof.js?v=1.2"></script>
+  <script src="profile.js?v=1.2"></script>
+  <script src="compare.js?v=1.2"></script>
+  <script src="broadcast.js?v=1.2"></script>
+  <script src="app.js?v=1.2"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-/* Sogatira Sim 1v1 v1.0 — Controlador principal de la aplicación PWA (solo PC, español de España). */
+/* Sogatira Sim 1v1 v1.2 — Controlador principal de la aplicación PWA (solo PC, español de España). */
 (function () {
   'use strict';
 
@@ -181,12 +181,18 @@
     return { pA, pB };
   }
 
-  function updateFatigueBars(fatA, fatB) {
+  function updateFatigueBars(fatA, fatB, palmA, palmB, burnA, burnB) {
     ['grip', 'quads', 'back'].forEach((k) => {
       const vA = fatA ? fatA[k] : 100, vB = fatB ? fatB[k] : 100;
       $('#bar-a-' + k).style.width = vA + '%'; $('#val-a-' + k).textContent = vA + '%';
       $('#bar-b-' + k).style.width = vB + '%'; $('#val-b-' + k).textContent = vB + '%';
     });
+    const pA = Math.round(palmA || 0), pB = Math.round(palmB || 0);
+    if ($('#bar-a-palm')) { $('#bar-a-palm').style.width = pA + '%'; $('#val-a-palm').textContent = pA + '%'; }
+    if ($('#bar-b-palm')) { $('#bar-b-palm').style.width = pB + '%'; $('#val-b-palm').textContent = pB + '%'; }
+    const bLbl = { grip: 'AGARRE', quads: 'CUÁDRICEPS', back: 'LUMBAR' };
+    if ($('#burn-a')) $('#burn-a').innerHTML = (burnA || []).map((k) => '<span class="burn-pill">⚠️ COLAPSO ' + bLbl[k] + '</span>').join('');
+    if ($('#burn-b')) $('#burn-b').innerHTML = (burnB || []).map((k) => '<span class="burn-pill">⚠️ COLAPSO ' + bLbl[k] + '</span>').join('');
   }
 
   function renderIdleArena() {
@@ -201,17 +207,57 @@
     $('#sb-fouls-a').textContent = 'Faltas TWIF: 0/3'; $('#sb-fouls-b').textContent = 'Faltas TWIF: 0/3';
     $('#sb-pull-info').textContent = 'Listo para tensar';
     $('#sb-clock').textContent = '0,0 s';
-    $('#arena-wrap').innerHTML = ARENA.renderArenaSVG({ profA: pA, profB: pB, pos: 0, fA: 0, fB: 0, surface: $('#sel-surface').value });
+    $('#arena-wrap').innerHTML = ARENA.renderArenaSVG({ profA: pA, profB: pB, pos: 0, fA: 0, fB: 0, surface: $('#sel-surface').value, weather: $('#sel-weather').value });
     $('#telemetry-wrap').innerHTML = ARENA.renderTelemetrySVG([{ t: 0, pos: 0, fA: 0, fB: 0 }]);
-    updateFatigueBars({ grip: 100, quads: 100, back: 100 }, { grip: 100, quads: 100, back: 100 });
+    updateFatigueBars({ grip: 100, quads: 100, back: 100 }, { grip: 100, quads: 100, back: 100 }, 0, 0, [], []);
     $('#radar-wrap').innerHTML = CMP.renderRadarSVG(pA, pB) + '<div class="small-txt"><div><span class="badge red">🔴 ' + esc(pA.name) + '</span></div><div class="mt6"><span class="badge blue">🔵 ' + esc(pB.name) + '</span></div></div>';
   }
 
+  let replayTimer = null;
+  function stopReplay() {
+    if (replayTimer) { clearInterval(replayTimer); replayTimer = null; }
+    if ($('#btn-replay-stop')) $('#btn-replay-stop').classList.add('hidden');
+  }
+
   function stopActiveTimer() {
+    stopReplay();
     if (state.activeMatch && state.activeMatch.timer) {
       clearInterval(state.activeMatch.timer);
       state.activeMatch.timer = null;
     }
+    if (state.activeMatch && state.activeMatch.reviewTimer) {
+      clearTimeout(state.activeMatch.reviewTimer);
+      state.activeMatch.reviewTimer = null;
+    }
+  }
+
+  function startSlowMoReplay(speed) {
+    const am = state.activeMatch;
+    if (!am || !am.res || !am.res.pulls.length) return;
+    stopReplay();
+    const lastPull = am.res.pulls[am.res.pulls.length - 1];
+    const playSteps = lastPull.steps.filter((st) => !st.startPhase);
+    const clip = playSteps.slice(Math.max(0, playSteps.length - 18));
+    if (!clip.length) return;
+    let idx = 0;
+    $('#btn-replay-stop').classList.remove('hidden');
+    const drawFrame = () => {
+      if (idx >= clip.length) { stopReplay(); return; }
+      const st = clip[idx++];
+      const isEnd = idx === clip.length;
+      $('#arena-wrap').innerHTML = ARENA.renderArenaSVG({
+        profA: am.profA, profB: am.profB, pos: st.pos, fA: st.fA, fB: st.fB,
+        leanA: st.leanA, leanB: st.leanB, tacA: st.tacA, tacB: st.tacB,
+        postureA: st.postureA, postureB: st.postureB, balanceA: st.balanceA, balanceB: st.balanceB,
+        ropeSlipA: st.ropeSlipA, ropeSlipB: st.ropeSlipB,
+        surface: am.res.opts.surface, weather: am.res.opts.weather,
+        winner: isEnd ? lastPull.winner : null, replaySpeed: speed
+      });
+      updateFatigueBars(st.fatA, st.fatB, st.palmWearA, st.palmWearB, st.burnoutA, st.burnoutB);
+    };
+    drawFrame();
+    const ms = speed <= 0.25 ? 480 : 260;
+    replayTimer = setInterval(drawFrame, ms);
   }
 
   function startMatchLive(profA, profB, opts) {
@@ -219,6 +265,7 @@
     const o = Object.assign({
       bestOf: Number($('#sel-bestof').value) || 3,
       surface: $('#sel-surface').value || 'grass',
+      weather: $('#sel-weather').value || 'dry',
       switchSides: $('#chk-switch-sides').checked,
       tourneyMatchId: null,
       isAlbaChallenge: false
@@ -231,11 +278,20 @@
     res.pulls.forEach((pl, pIdx) => {
       pl.steps.forEach((st, sIdx) => {
         const isLastStep = sIdx === pl.steps.length - 1;
+        if (isLastStep && pl.review) {
+          // Frame de revisión arbitral SIN SPOILERS antes de desvelar marcador/ganador
+          flatSteps.push({
+            pullIdx: pIdx, pullNum: pl.pullNum, switchedSide: pl.switchedSide,
+            step: st, isFirst: false, isLast: false, isReview: true, review: pl.review,
+            pullWinner: null, pullMethod: null,
+            scoreA: curScoreA, scoreB: curScoreB
+          });
+        }
         const scA = isLastStep && pl.winner === 0 ? curScoreA + 1 : curScoreA;
         const scB = isLastStep && pl.winner === 1 ? curScoreB + 1 : curScoreB;
         flatSteps.push({
           pullIdx: pIdx, pullNum: pl.pullNum, switchedSide: pl.switchedSide,
-          step: st, isFirst: sIdx === 0, isLast: isLastStep,
+          step: st, isFirst: sIdx === 0, isLast: isLastStep, isReview: false, review: isLastStep ? pl.review : null,
           pullWinner: isLastStep ? pl.winner : null,
           pullMethod: isLastStep ? pl.method : null,
           scoreA: scA, scoreB: scB
@@ -259,6 +315,9 @@
     $('#verdict-box').innerHTML = '<div class="muted">⏳ Duelo en curso… El veredicto final y el parte médico oficial se revelarán al concluir la simulación en vivo.</div>';
     $('#btn-pause-match').disabled = false; $('#btn-pause-match').textContent = '⏸ Pausa';
     $('#btn-skip-match').disabled = false;
+    $('#btn-replay-05').classList.add('hidden');
+    $('#btn-replay-025').classList.add('hidden');
+    $('#btn-replay-stop').classList.add('hidden');
     $('#btn-back-tourney').classList.toggle('hidden', !o.tourneyMatchId && !o.isAlbaChallenge);
     $('#radar-wrap').innerHTML = CMP.renderRadarSVG(profA, profB) + '<div class="small-txt"><div><span class="badge red">🔴 ' + esc(profA.name) + '</span></div><div class="mt6"><span class="badge blue">🔵 ' + esc(profB.name) + '</span></div></div>';
 
@@ -293,15 +352,36 @@
     const st = frame.step;
     if (frame.isFirst) {
       am.history = [];
-      appendLog('🪢 Tirón ' + frame.pullNum + (frame.switchedSide ? ' (Cambio oficial de lado)' : '') + ' · ¡Tensen! — ¡TIREN!');
-      if (frame.pullNum > 1) AUDIO.playWhistle();
+      appendLog('🪢 Tirón ' + frame.pullNum + (frame.switchedSide ? ' (Cambio oficial de lado)' : '') + ' · Protocolo arbitral');
     }
-    am.history.push({ t: st.t, pos: st.pos, fA: st.fA, fB: st.fB });
-    if (st.event && !frame.isFirst) {
-      const isFoul = st.event.includes('Aviso');
-      const isFall = st.event.includes('CAE AL SUELO') || st.event.includes('pierde el apoyo');
-      appendLog('[' + st.t.toFixed(1) + 's] ' + st.event, isFoul ? 'foul' : (isFall ? 'fall' : ''));
-      if (isFoul) AUDIO.playFoul();
+    if (frame.isReview) {
+      AUDIO.playReviewBeep();
+      appendLog('📺 REVISIÓN ARBITRAL EN CURSO · ' + frame.review.reason, 'review');
+      $('#sb-score-a').textContent = String(frame.scoreA);
+      $('#sb-score-b').textContent = String(frame.scoreB);
+      $('#sb-pull-info').textContent = '📺 REVISIÓN ARBITRAL EN CURSO';
+      $('#verdict-box').innerHTML = '<div class="muted">⏳ <b>Revisión arbitral en curso…</b> Evaluando ' + esc(frame.review.reason) + ' sin spoilers.</div>';
+      $('#arena-wrap').innerHTML = ARENA.renderArenaSVG({
+        profA: am.profA, profB: am.profB, pos: st.pos, fA: st.fA, fB: st.fB,
+        leanA: st.leanA, leanB: st.leanB, tacA: st.tacA, tacB: st.tacB,
+        postureA: st.postureA, postureB: st.postureB, balanceA: st.balanceA, balanceB: st.balanceB,
+        surface: am.res.opts.surface, weather: am.res.opts.weather,
+        winner: null, reviewActive: true, reviewReason: frame.review.reason
+      });
+      stopActiveTimer();
+      am.reviewTimer = setTimeout(() => { am.reviewTimer = null; if (am.playing) { stepPlayback(); schedulePlayback(); } }, 1800);
+      return;
+    }
+    if (!st.startPhase) am.history.push({ t: st.t, pos: st.pos, fA: st.fA, fB: st.fB });
+    if (st.startPhase === 'go') AUDIO.playWhistle();
+    if (st.startPhase === 'false_start') AUDIO.playFoul();
+    if (st.ropeSlipA || st.ropeSlipB) AUDIO.playRopeSlip();
+    if (st.event) {
+      const isFoul = st.event.includes('Aviso') || st.event.includes('SALIDA EN FALSO');
+      const isFall = st.event.includes('CAE AL SUELO') || st.event.includes('pierde el apoyo') || st.event.includes('COLAPSO');
+      const isSlip = st.event.includes('RESBALÓN');
+      appendLog((st.startPhase ? '[Salida] ' : '[' + st.t.toFixed(1) + 's] ') + st.event, isFoul ? 'foul' : (isSlip ? 'slip' : (isFall ? 'fall' : '')));
+      if (isFoul && !st.startPhase) AUDIO.playFoul();
     }
     if (am.ptr % 12 === 0 && (st.fA + st.fB) > 160) AUDIO.playRopeCreak();
 
@@ -316,10 +396,11 @@
       profA: am.profA, profB: am.profB, pos: st.pos, fA: st.fA, fB: st.fB,
       leanA: st.leanA, leanB: st.leanB, tacA: st.tacA, tacB: st.tacB,
       postureA: st.postureA, postureB: st.postureB, balanceA: st.balanceA, balanceB: st.balanceB,
-      surface: am.res.opts.surface, winner: frame.pullWinner
+      ropeSlipA: st.ropeSlipA, ropeSlipB: st.ropeSlipB, startPhase: st.startPhase,
+      surface: am.res.opts.surface, weather: am.res.opts.weather, winner: frame.pullWinner
     });
     $('#telemetry-wrap').innerHTML = ARENA.renderTelemetrySVG(am.history);
-    updateFatigueBars(st.fatA, st.fatB);
+    updateFatigueBars(st.fatA, st.fatB, st.palmWearA, st.palmWearB, st.burnoutA, st.burnoutB);
 
     if (frame.isLast) {
       const wName = frame.pullWinner === 0 ? am.profA.name : am.profB.name;
@@ -376,6 +457,8 @@
     am.committed = true; am.playing = false;
     $('#btn-pause-match').disabled = true;
     $('#btn-skip-match').disabled = true;
+    $('#btn-replay-05').classList.remove('hidden');
+    $('#btn-replay-025').classList.remove('hidden');
     AUDIO.playWin();
     const s = am.res.summary;
     AUDIO.speak('Victoria para ' + s.winnerName + ', ' + s.scores[0] + ' a ' + s.scores[1]);
@@ -658,7 +741,7 @@
     });
 
     // Controles de combate
-    $('#sel-a').onchange = $('#sel-b').onchange = $('#sel-surface').onchange = () => { if (!state.activeMatch || state.activeMatch.committed) { state.activeMatch = null; renderIdleArena(); } };
+    $('#sel-a').onchange = $('#sel-b').onchange = $('#sel-surface').onchange = $('#sel-weather').onchange = () => { if (!state.activeMatch || state.activeMatch.committed) { state.activeMatch = null; renderIdleArena(); } };
     $('#btn-swap-sides').onclick = () => { const a = $('#sel-a').value, b = $('#sel-b').value; $('#sel-a').value = b; $('#sel-b').value = a; state.activeMatch = null; renderIdleArena(); };
     $('#sel-speed').onchange = () => { if (state.activeMatch && state.activeMatch.playing) schedulePlayback(); };
     $('#btn-start-match').onclick = () => { const { pA, pB } = getSelectedPair(); if (pA && pB && pA.id !== pB.id) startMatchLive(pA, pB); };
@@ -680,11 +763,14 @@
       downloadDataURL(url, 'sogatira-poster-1200x675.png');
     };
     $('#btn-back-tourney').onclick = () => setView('tourney');
+    $('#btn-replay-05').onclick = () => startSlowMoReplay(0.5);
+    $('#btn-replay-025').onclick = () => startSlowMoReplay(0.25);
+    $('#btn-replay-stop').onclick = () => stopReplay();
 
     // Laboratorio 100 duelos
     $('#btn-run-lab').onclick = () => {
       const { pA, pB } = getSelectedPair(); if (!pA || !pB) return;
-      const lab = ENG.simulateLab(pA, pB, { bestOf: Number($('#sel-bestof').value) || 3, surface: $('#sel-surface').value, switchSides: $('#chk-switch-sides').checked }, 100);
+      const lab = ENG.simulateLab(pA, pB, { bestOf: Number($('#sel-bestof').value) || 3, surface: $('#sel-surface').value, weather: $('#sel-weather').value, switchSides: $('#chk-switch-sides').checked }, 100);
       $('#lab-output').innerHTML =
         '<div class="kv"><span>🔴 ' + esc(pA.name) + '</span><b>' + lab.winsA + ' victorias (' + lab.pctA + '%) · pico medio ' + lab.avgPeakA + ' kgf</b></div>' +
         '<div class="kv"><span>🔵 ' + esc(pB.name) + '</span><b>' + lab.winsB + ' victorias (' + lab.pctB + '%) · pico medio ' + lab.avgPeakB + ' kgf</b></div>' +
@@ -708,7 +794,7 @@
       if (seedMode === 'elo') pool = pool.slice().sort((a, b) => ELO.getRating(state.elo, b.name) - ELO.getRating(state.elo, a.name));
       const bo = Number($('#t-bestof').value) || 3;
       state.tourney = TRN.create(pool, {
-        format: $('#t-format').value, division: div, surface: $('#t-surface').value,
+        format: $('#t-format').value, division: div, surface: $('#t-surface').value, weather: $('#t-weather').value,
         bestOf: bo, finalBestOf: bo === 1 ? 3 : 5, seedMode, edition: state.nextEdition++
       });
       await saveMetaAll();
@@ -727,12 +813,12 @@
       const next = TRN.nextPlayable(state.tourney); if (!next) return;
       const pA = findProfileById(next.a), pB = findProfileById(next.b); if (!pA || !pB) return;
       setView('combat');
-      startMatchLive(pA, pB, { bestOf: next.bestOf, surface: state.tourney.opts.surface, switchSides: true, tourneyMatchId: next.id });
+      startMatchLive(pA, pB, { bestOf: next.bestOf, surface: state.tourney.opts.surface, weather: state.tourney.opts.weather || 'dry', switchSides: true, tourneyMatchId: next.id });
     };
     $('#btn-t-sim-next').onclick = async () => {
       const next = TRN.nextPlayable(state.tourney); if (!next) return;
       const pA = findProfileById(next.a), pB = findProfileById(next.b); if (!pA || !pB) return;
-      const res = ENG.simulateMatch(pA, pB, { bestOf: next.bestOf, surface: state.tourney.opts.surface, switchSides: true });
+      const res = ENG.simulateMatch(pA, pB, { bestOf: next.bestOf, surface: state.tourney.opts.surface, weather: state.tourney.opts.weather || 'dry', switchSides: true });
       await commitMatchOutcome(res, pA, pB, { tourneyMatchId: next.id });
       renderTourney();
     };
@@ -741,7 +827,7 @@
       while (state.tourney && !state.tourney.finished && guard++ < 200) {
         const next = TRN.nextPlayable(state.tourney); if (!next) break;
         const pA = findProfileById(next.a), pB = findProfileById(next.b); if (!pA || !pB) break;
-        const res = ENG.simulateMatch(pA, pB, { bestOf: next.bestOf, surface: state.tourney.opts.surface, switchSides: true });
+        const res = ENG.simulateMatch(pA, pB, { bestOf: next.bestOf, surface: state.tourney.opts.surface, weather: state.tourney.opts.weather || 'dry', switchSides: true });
         await commitMatchOutcome(res, pA, pB, { tourneyMatchId: next.id });
       }
       renderTourney();
@@ -758,7 +844,7 @@
     state, setView, renderArenaPreview: function (cfg) {
       $('#arena-wrap').innerHTML = ARENA.renderArenaSVG(cfg);
       if (cfg.history) $('#telemetry-wrap').innerHTML = ARENA.renderTelemetrySVG(cfg.history);
-      if (cfg.fatA && cfg.fatB) updateFatigueBars(cfg.fatA, cfg.fatB);
+      if (cfg.fatA && cfg.fatB) updateFatigueBars(cfg.fatA, cfg.fatB, cfg.palmWearA, cfg.palmWearB, cfg.burnoutA, cfg.burnoutB);
     }
   };
 
