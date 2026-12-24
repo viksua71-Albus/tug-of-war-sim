@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#121722"/>
+      <stop offset="100%" stop-color="#0b0e14"/>
+    </linearGradient>
+    <linearGradient id="rope" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#d97706"/>
+      <stop offset="50%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="24" fill="url(#bg)"/>
+  <line x1="64" y1="16" x2="64" y2="112" stroke="#334155" stroke-width="3" stroke-dasharray="6 5"/>
+  <rect x="12" y="57" width="104" height="14" rx="7" fill="url(#rope)" stroke="#78350f" stroke-width="2"/>
+  <path d="M22 57 L30 71 M36 57 L44 71 M50 57 L58 71 M70 57 L78 71 M84 57 L92 71 M98 57 L106 71" stroke="#92400e" stroke-width="2.5"/>
+  <polygon points="64,68 54,100 64,92 74,100" fill="#ef4444" stroke="#eab308" stroke-width="2.5"/>
+  <circle cx="24" cy="36" r="10" fill="#ef4444"/>
+  <circle cx="104" cy="36" r="10" fill="#38bdf8"/>
+</svg>

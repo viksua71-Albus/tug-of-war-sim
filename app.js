@@ -1,0 +1,739 @@
+/* Sogatira Sim 1v1 v1.0 — Controlador principal de la aplicación PWA (solo PC, español de España). */
+(function () {
+  'use strict';
+
+  const DB = window.TDb;
+  const ENG = window.TEngine;
+  const ARENA = window.TArena;
+  const FACES = window.TFaces;
+  const AUDIO = window.TAudio;
+  const BULK = window.TBulk;
+  const CD = window.TCountdown;
+  const ELO = window.TElo;
+  const CAR = window.TCareer;
+  const TRN = window.TTourney;
+  const HOF = window.THof;
+  const PROF = window.TProfile;
+  const CMP = window.TCompare;
+  const BCAST = window.TBroadcast;
+
+  const $ = (s) => document.querySelector(s);
+  const $$ = (s) => Array.from(document.querySelectorAll(s));
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  const state = {
+    view: 'combat',
+    profiles: [],
+    fights: [],
+    tourney: null,
+    hof: HOF.defaultHof(),
+    records: HOF.defaultRecords(),
+    elo: {},
+    h2h: {},
+    belt: null,
+    medSusp: {},
+    countdown: CD.defaultState(),
+    nextEdition: 1,
+    activeMatch: null // { res, profA, profB, tourneyMatchId, isAlbaChallenge, flatSteps, ptr, timer, playing, committed }
+  };
+
+  function sortProfiles() {
+    state.profiles.sort((a, b) => {
+      if (!!a.protected !== !!b.protected) return a.protected ? -1 : 1;
+      return a.name.localeCompare(b.name, 'es');
+    });
+  }
+
+  function getAlbaProfile() {
+    return state.profiles.find((p) => p.protected || CAR.isProtectedName(p.name)) || null;
+  }
+
+  function findProfileById(id) { return state.profiles.find((p) => p.id === id) || null; }
+  function findProfileByName(name) {
+    const k = ELO.normName(name);
+    return state.profiles.find((p) => ELO.normName(p.name) === k) || null;
+  }
+
+  async function saveMetaAll() {
+    if (!DB.isAvailable()) return;
+    await Promise.all([
+      DB.setMeta('tourney', state.tourney),
+      DB.setMeta('hof', state.hof),
+      DB.setMeta('records', state.records),
+      DB.setMeta('elo', state.elo),
+      DB.setMeta('h2h', state.h2h),
+      DB.setMeta('belt', state.belt),
+      DB.setMeta('medSusp', state.medSusp),
+      DB.setMeta('countdown', state.countdown),
+      DB.setMeta('nextEdition', state.nextEdition)
+    ]);
+  }
+
+  async function saveProfilesAll() {
+    if (!DB.isAvailable()) return;
+    await DB.clearStore('profiles');
+    for (const p of state.profiles) await DB.put('profiles', p);
+  }
+
+  async function loadAll() {
+    try {
+      const [profiles, fights, tourney, hof, records, elo, h2h, belt, medSusp, countdown, nextEd] = await Promise.all([
+        DB.getAll('profiles'), DB.getAll('fights'),
+        DB.getMeta('tourney'), DB.getMeta('hof'), DB.getMeta('records'),
+        DB.getMeta('elo'), DB.getMeta('h2h'), DB.getMeta('belt'),
+        DB.getMeta('medSusp'), DB.getMeta('countdown'), DB.getMeta('nextEdition')
+      ]);
+      state.profiles = (profiles || []).map((p) => {
+        const n = ENG.normalize(p);
+        if (p.protected === true || CAR.isProtectedName(n.name)) n.protected = true;
+        CAR.ensureCareer(n);
+        return n;
+      });
+      sortProfiles();
+      state.fights = (fights || []).sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 120);
+      state.tourney = tourney || null;
+      state.hof = Object.assign(HOF.defaultHof(), hof || {});
+      state.records = Object.assign(HOF.defaultRecords(), records || {});
+      state.elo = elo && typeof elo === 'object' ? elo : {};
+      state.h2h = h2h && typeof h2h === 'object' ? h2h : {};
+      state.belt = belt || null;
+      state.medSusp = medSusp && typeof medSusp === 'object' ? medSusp : {};
+      state.countdown = Object.assign(CD.defaultState(), countdown || {});
+      state.nextEdition = Number(nextEd) || 1;
+    } catch (e) {
+      console.warn('IndexedDB fallback:', e);
+    }
+    await syncHeal();
+  }
+
+  async function syncHeal(nowMs) {
+    const changed = CAR.syncRealTimeHeal(state.profiles, nowMs || Date.now());
+    if (changed) await saveProfilesAll();
+  }
+
+  // ==================== NAVEGACIÓN ====================
+  async function setView(v) {
+    state.view = v;
+    await syncHeal();
+    $$('.view').forEach((el) => el.classList.toggle('hidden', el.id !== 'view-' + v));
+    $$('#tabs-top .tab').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
+    renderCurrentView();
+  }
+
+  function renderCurrentView() {
+    if (state.view === 'setup') renderSetup();
+    else if (state.view === 'combat') renderCombatSelectors();
+    else if (state.view === 'medical') renderMedical();
+    else if (state.view === 'career') renderCareer();
+    else if (state.view === 'tourney') renderTourney();
+    else if (state.view === 'hof') renderHof();
+  }
+
+  // ==================== COMPETIDORES ====================
+  function renderSetup() {
+    $('#roster-count').textContent = String(state.profiles.length);
+    const list = $('#roster-list');
+    if (!state.profiles.length) {
+      list.innerHTML = '<div class="muted">Plantilla vacía. Añade competidores manualmente o usa la importación masiva en 1 clic.</div>';
+      return;
+    }
+    list.innerHTML = state.profiles.map((p) => {
+      const a = ENG.anthro(p);
+      const susp = CAR.getActiveSuspension(state.medSusp, p.name);
+      const lockBtn = CAR.isProtectedName(p.name) ? '' : '<button class="btn ghost small" type="button" data-lock-id="' + esc(p.id) + '" title="Alternar protección">' + (p.protected ? '🔓' : '🔒') + '</button>';
+      const delBtn = p.protected ? '' : '<button class="btn ghost small" type="button" data-del-id="' + esc(p.id) + '" title="Eliminar">🗑</button>';
+      return '<div class="lib-item ' + (p.protected ? 'protected' : '') + '">' +
+        '<div class="lib-left">' + FACES.avatarSVG(p, 2) +
+          '<div><div>' + (p.protected ? '<span class="badge gold">🔒 Protegido</span> ' : '') +
+          '<button type="button" class="link-fighter" data-profile-name="' + esc(p.name) + '">' + esc(p.name) + '</button>' +
+          (susp ? ' <span class="badge red">🏥 Baja ' + susp.daysLeft + 'd</span>' : '') + '</div>' +
+          '<div class="muted small-txt">' + (p.sex === 'F' ? 'F' : 'M') + ' · ' + p.age + ' años · ' + p.height + ' cm · ' + p.weight + ' kg · OVR ' + a.ovr + ' · ' + a.peakPullKgf + ' kgf</div></div>' +
+        '</div>' +
+        '<div class="row-gap">' + lockBtn + delBtn + '</div>' +
+      '</div>';
+    }).join('');
+  }
+
+  // ==================== COMBATE EN DIRECTO (SIN SPOILERS) ====================
+  function renderCombatSelectors() {
+    const selA = $('#sel-a'), selB = $('#sel-b');
+    const prevA = selA.value, prevB = selB.value;
+    const opts = state.profiles.map((p) => {
+      const susp = CAR.getActiveSuspension(state.medSusp, p.name);
+      return '<option value="' + esc(p.id) + '">' + (p.protected ? '🔒 ' : '') + esc(p.name) + ' (' + p.weight + ' kg)' + (susp ? ' [BAJA ' + susp.daysLeft + 'd]' : '') + '</option>';
+    }).join('');
+    selA.innerHTML = opts; selB.innerHTML = opts;
+    if (state.profiles.length >= 2) {
+      selA.value = findProfileById(prevA) ? prevA : state.profiles[0].id;
+      selB.value = (findProfileById(prevB) && prevB !== selA.value) ? prevB : state.profiles.find((p) => p.id !== selA.value).id;
+    } else if (state.profiles.length === 1) {
+      selA.value = state.profiles[0].id; selB.value = state.profiles[0].id;
+    }
+    const hasTwo = state.profiles.length >= 2;
+    $('#combat-empty').classList.toggle('hidden', hasTwo);
+    $('#combat-stage').classList.toggle('hidden', !hasTwo);
+    if (hasTwo && !state.activeMatch) renderIdleArena();
+  }
+
+  function getSelectedPair() {
+    const pA = findProfileById($('#sel-a').value);
+    const pB = findProfileById($('#sel-b').value);
+    return { pA, pB };
+  }
+
+  function updateFatigueBars(fatA, fatB) {
+    ['grip', 'quads', 'back'].forEach((k) => {
+      const vA = fatA ? fatA[k] : 100, vB = fatB ? fatB[k] : 100;
+      $('#bar-a-' + k).style.width = vA + '%'; $('#val-a-' + k).textContent = vA + '%';
+      $('#bar-b-' + k).style.width = vB + '%'; $('#val-b-' + k).textContent = vB + '%';
+    });
+  }
+
+  function renderIdleArena() {
+    const { pA, pB } = getSelectedPair();
+    if (!pA || !pB) return;
+    const aA = ENG.anthro(pA), aB = ENG.anthro(pB);
+    $('#sb-name-a').innerHTML = '<button type="button" class="link-fighter" data-profile-name="' + esc(pA.name) + '">' + (pA.protected ? '🔒 ' : '') + esc(pA.name) + '</button>';
+    $('#sb-name-b').innerHTML = '<button type="button" class="link-fighter" data-profile-name="' + esc(pB.name) + '">' + (pB.protected ? '🔒 ' : '') + esc(pB.name) + '</button>';
+    $('#sb-meta-a').textContent = pA.weight + ' kg · ' + pA.height + ' cm · OVR ' + aA.ovr + ' · ' + aA.peakPullKgf + ' kgf';
+    $('#sb-meta-b').textContent = pB.weight + ' kg · ' + pB.height + ' cm · OVR ' + aB.ovr + ' · ' + aB.peakPullKgf + ' kgf';
+    $('#sb-score-a').textContent = '0'; $('#sb-score-b').textContent = '0';
+    $('#sb-fouls-a').textContent = 'Faltas TWIF: 0/3'; $('#sb-fouls-b').textContent = 'Faltas TWIF: 0/3';
+    $('#sb-pull-info').textContent = 'Listo para tensar';
+    $('#sb-clock').textContent = '0,0 s';
+    $('#arena-wrap').innerHTML = ARENA.renderArenaSVG({ profA: pA, profB: pB, pos: 0, fA: 0, fB: 0, surface: $('#sel-surface').value });
+    $('#telemetry-wrap').innerHTML = ARENA.renderTelemetrySVG([{ t: 0, pos: 0, fA: 0, fB: 0 }]);
+    updateFatigueBars({ grip: 100, quads: 100, back: 100 }, { grip: 100, quads: 100, back: 100 });
+    $('#radar-wrap').innerHTML = CMP.renderRadarSVG(pA, pB) + '<div class="small-txt"><div><span class="badge red">🔴 ' + esc(pA.name) + '</span></div><div class="mt6"><span class="badge blue">🔵 ' + esc(pB.name) + '</span></div></div>';
+  }
+
+  function stopActiveTimer() {
+    if (state.activeMatch && state.activeMatch.timer) {
+      clearInterval(state.activeMatch.timer);
+      state.activeMatch.timer = null;
+    }
+  }
+
+  function startMatchLive(profA, profB, opts) {
+    stopActiveTimer();
+    const o = Object.assign({
+      bestOf: Number($('#sel-bestof').value) || 3,
+      surface: $('#sel-surface').value || 'grass',
+      switchSides: $('#chk-switch-sides').checked,
+      tourneyMatchId: null,
+      isAlbaChallenge: false
+    }, opts || {});
+
+    const res = ENG.simulateMatch(profA, profB, o);
+    // Aplanar todos los tirones en secuencia para reproducción en vivo SIN SPOILERS
+    const flatSteps = [];
+    let curScoreA = 0, curScoreB = 0;
+    res.pulls.forEach((pl, pIdx) => {
+      pl.steps.forEach((st, sIdx) => {
+        const isLastStep = sIdx === pl.steps.length - 1;
+        const scA = isLastStep && pl.winner === 0 ? curScoreA + 1 : curScoreA;
+        const scB = isLastStep && pl.winner === 1 ? curScoreB + 1 : curScoreB;
+        flatSteps.push({
+          pullIdx: pIdx, pullNum: pl.pullNum, switchedSide: pl.switchedSide,
+          step: st, isFirst: sIdx === 0, isLast: isLastStep,
+          pullWinner: isLastStep ? pl.winner : null,
+          pullMethod: isLastStep ? pl.method : null,
+          scoreA: scA, scoreB: scB
+        });
+      });
+      if (pl.winner === 0) curScoreA++; else curScoreB++;
+    });
+
+    state.activeMatch = {
+      res, profA, profB, opts: o, flatSteps, ptr: 0, history: [],
+      timer: null, playing: true, committed: false
+    };
+
+    const aA = ENG.anthro(profA), aB = ENG.anthro(profB);
+    $('#sb-name-a').innerHTML = '<button type="button" class="link-fighter" data-profile-name="' + esc(profA.name) + '">' + (profA.protected ? '🔒 ' : '') + esc(profA.name) + '</button>';
+    $('#sb-name-b').innerHTML = '<button type="button" class="link-fighter" data-profile-name="' + esc(profB.name) + '">' + (profB.protected ? '🔒 ' : '') + esc(profB.name) + '</button>';
+    $('#sb-meta-a').textContent = profA.weight + ' kg · OVR ' + aA.ovr + ' · ' + aA.peakPullKgf + ' kgf';
+    $('#sb-meta-b').textContent = profB.weight + ' kg · OVR ' + aB.ovr + ' · ' + aB.peakPullKgf + ' kgf';
+    $('#live-log').innerHTML = '';
+    // CERO SPOILERS mientras corre la simulación
+    $('#verdict-box').innerHTML = '<div class="muted">⏳ Duelo en curso… El veredicto final y el parte médico oficial se revelarán al concluir la simulación en vivo.</div>';
+    $('#btn-pause-match').disabled = false; $('#btn-pause-match').textContent = '⏸ Pausa';
+    $('#btn-skip-match').disabled = false;
+    $('#btn-back-tourney').classList.toggle('hidden', !o.tourneyMatchId && !o.isAlbaChallenge);
+    $('#radar-wrap').innerHTML = CMP.renderRadarSVG(profA, profB) + '<div class="small-txt"><div><span class="badge red">🔴 ' + esc(profA.name) + '</span></div><div class="mt6"><span class="badge blue">🔵 ' + esc(profB.name) + '</span></div></div>';
+
+    AUDIO.playWhistle();
+    AUDIO.speak('Tensen la cuerda. Tiren. ' + profA.name + ' contra ' + profB.name);
+    stepPlayback();
+    schedulePlayback();
+  }
+
+  function schedulePlayback() {
+    stopActiveTimer();
+    const am = state.activeMatch;
+    if (!am || !am.playing) return;
+    const speed = Number($('#sel-speed').value) || 2;
+    const intervalMs = Math.max(28, Math.round(180 / speed));
+    am.timer = setInterval(() => stepPlayback(), intervalMs);
+  }
+
+  function appendLog(txt, cls) {
+    const box = $('#live-log');
+    const div = document.createElement('div');
+    div.className = 'log-item' + (cls ? ' ' + cls : '');
+    div.textContent = txt;
+    box.prepend(div);
+  }
+
+  function stepPlayback() {
+    const am = state.activeMatch;
+    if (!am) return;
+    if (am.ptr >= am.flatSteps.length) { finishLiveMatch(); return; }
+    const frame = am.flatSteps[am.ptr++];
+    const st = frame.step;
+    if (frame.isFirst) {
+      am.history = [];
+      appendLog('🪢 Tirón ' + frame.pullNum + (frame.switchedSide ? ' (Cambio oficial de lado)' : '') + ' · ¡Tensen! — ¡TIREN!');
+      if (frame.pullNum > 1) AUDIO.playWhistle();
+    }
+    am.history.push({ t: st.t, pos: st.pos, fA: st.fA, fB: st.fB });
+    if (st.event && !frame.isFirst) {
+      appendLog('[' + st.t.toFixed(1) + 's] ' + st.event, st.event.includes('Aviso') ? 'foul' : '');
+      if (st.event.includes('Aviso')) AUDIO.playFoul();
+    }
+    if (am.ptr % 12 === 0 && (st.fA + st.fB) > 160) AUDIO.playRopeCreak();
+
+    $('#sb-score-a').textContent = String(frame.scoreA);
+    $('#sb-score-b').textContent = String(frame.scoreB);
+    $('#sb-fouls-a').textContent = 'Faltas TWIF: ' + st.foulsA + '/3';
+    $('#sb-fouls-b').textContent = 'Faltas TWIF: ' + st.foulsB + '/3';
+    $('#sb-pull-info').textContent = 'Tirón ' + frame.pullNum + ' · ' + am.res.summary.surfaceName;
+    $('#sb-clock').textContent = st.t.toFixed(1).replace('.', ',') + ' s';
+
+    $('#arena-wrap').innerHTML = ARENA.renderArenaSVG({
+      profA: am.profA, profB: am.profB, pos: st.pos, fA: st.fA, fB: st.fB,
+      leanA: st.leanA, leanB: st.leanB, tacA: st.tacA, tacB: st.tacB,
+      surface: am.res.opts.surface, winner: frame.pullWinner
+    });
+    $('#telemetry-wrap').innerHTML = ARENA.renderTelemetrySVG(am.history);
+    updateFatigueBars(st.fatA, st.fatB);
+
+    if (frame.isLast) {
+      const wName = frame.pullWinner === 0 ? am.profA.name : am.profB.name;
+      appendLog('🏆 Fin del Tirón ' + frame.pullNum + ': gana ' + wName + ' (' + frame.pullMethod + ')', 'win');
+    }
+    if (am.ptr >= am.flatSteps.length) finishLiveMatch();
+  }
+
+  async function commitMatchOutcome(res, profA, profB, opts) {
+    const s = res.summary;
+    const liveA = findProfileById(profA.id) || profA;
+    const liveB = findProfileById(profB.id) || profB;
+    CAR.applyMatchToProfile(liveA, res, 0, state.medSusp);
+    CAR.applyMatchToProfile(liveB, res, 1, state.medSusp);
+    const dElo = ELO.recordMatch(state.elo, liveA.name, liveB.name, s.winner, s.sweep);
+    HOF.recordH2H(state.h2h, liveA.name, liveB.name, s.winner, s.scores);
+    state.records = HOF.updateRecords(state.records, res, s.winner === 0 ? liveA : liveB);
+    state.belt = HOF.updateBelt(state.belt, s.winnerName, s.loserName, s.surfaceName, opts && opts.tourneyMatchId ? 'Torneo oficial' : 'Duelo 1v1');
+
+    const slimFight = {
+      id: res.id, ts: res.ts, nameA: liveA.name, nameB: liveB.name,
+      winnerName: s.winnerName, scores: s.scores, method: s.method,
+      surfaceName: s.surfaceName, durationSec: s.durationSec, peakA: s.peakA, peakB: s.peakB
+    };
+    state.fights.unshift(slimFight);
+    if (state.fights.length > 120) state.fights.length = 120;
+    if (DB.isAvailable()) await DB.put('fights', slimFight);
+
+    if (opts && opts.tourneyMatchId && state.tourney) {
+      TRN.recordResult(state.tourney, opts.tourneyMatchId, s.winner, s.scores, s.method);
+      if (state.tourney.finished && !state.tourney.hofRecorded) {
+        state.tourney.hofRecorded = true;
+        const cNm = TRN.nameOf(state.tourney, state.tourney.champion);
+        const rNm = TRN.nameOf(state.tourney, state.tourney.runnerUp);
+        const tNm = TRN.nameOf(state.tourney, state.tourney.third);
+        state.hof = HOF.recordTourney(state.hof, state.tourney, cNm, rNm, tNm);
+        state.belt = HOF.updateBelt(state.belt, cNm, rNm, s.surfaceName, 'Campeón Edición #' + state.tourney.edition);
+      }
+    }
+    if (opts && opts.isAlbaChallenge && state.tourney) {
+      state.hof = HOF.recordAlbaChallenge(state.hof, liveA.name, liveB.name, s.winnerName, s.scores, s.method);
+      state.tourney.albaChallenge = { winnerName: s.winnerName, scores: s.scores, method: s.method, ts: Date.now() };
+    }
+
+    await saveProfilesAll();
+    await saveMetaAll();
+    return dElo;
+  }
+
+  async function finishLiveMatch() {
+    stopActiveTimer();
+    const am = state.activeMatch;
+    if (!am || am.committed) return;
+    am.committed = true; am.playing = false;
+    $('#btn-pause-match').disabled = true;
+    $('#btn-skip-match').disabled = true;
+    AUDIO.playWin();
+    const s = am.res.summary;
+    AUDIO.speak('Victoria para ' + s.winnerName + ', ' + s.scores[0] + ' a ' + s.scores[1]);
+
+    const dElo = await commitMatchOutcome(am.res, am.profA, am.profB, am.opts);
+    const mA = am.res.medical[0], mB = am.res.medical[1];
+    const fmtMed = (name, m) => {
+      if (!m.injuries.length) return '<div class="med-item">✅ <b>' + esc(name) + '</b>: Sin lesiones clínicas · Pico ' + m.peakForceKgf + ' kgf · Daño +' + m.damageDelta + '%</div>';
+      return '<div class="med-item">🏥 <b>' + esc(name) + '</b>: ' + m.injuries.map((i) => esc(i.name) + (i.days ? ' (' + i.days + ' días baja)' : '')).join(' · ') + '</div>';
+    };
+    $('#verdict-box').innerHTML = '<div class="verdict-head">🏆 GANA ' + esc(s.winnerName.toUpperCase()) + ' (' + s.scores[0] + '–' + s.scores[1] + ')</div>' +
+      '<div class="small-txt muted">Método: ' + esc(s.method) + ' · Duración total: ' + s.durationSec + ' s · Pico kgf: 🔴 ' + s.peakA + ' vs 🔵 ' + s.peakB + ' · ELO: ' + (dElo.deltaA >= 0 ? '+' : '') + dElo.deltaA + ' / ' + (dElo.deltaB >= 0 ? '+' : '') + dElo.deltaB + '</div>' +
+      fmtMed(am.profA.name, mA) + fmtMed(am.profB.name, mB);
+  }
+
+  // ==================== RESUMEN MÉDICO ====================
+  function renderMedical() {
+    const active = CAR.listActiveSuspensions(state.medSusp);
+    $('#med-active-list').innerHTML = active.length
+      ? active.map((r) => '<div class="lib-item"><div><span class="badge red">🏥 BAJA ACTIVA</span> <button type="button" class="link-fighter" data-profile-name="' + esc(r.name) + '">' + esc(r.name) + '</button> · ' + esc(r.reason) + '</div><div class="row-gap"><span class="badge gold">⏱ ' + CAR.formatCountdown(r.remMs) + '</span><button type="button" class="btn ghost small" data-clear-susp="' + esc(r.key) + '">Dar alta</button></div></div>').join('')
+      : '<div class="muted">✅ Ningún competidor está actualmente de baja médica.</div>';
+
+    if (!state.profiles.length) { $('#med-roster-table').innerHTML = '<div class="muted">Sin competidores.</div>'; return; }
+    $('#med-roster-table').innerHTML = '<table class="tbl"><thead><tr><th>Competidor</th><th>Estado</th><th>Daño acumulado</th><th>Última lesión</th></tr></thead><tbody>' +
+      state.profiles.map((p) => {
+        const c = CAR.ensureCareer(p);
+        const susp = CAR.getActiveSuspension(state.medSusp, p.name);
+        const lastInj = c.injuriesLog && c.injuriesLog[0] ? c.injuriesLog[0].name : 'Sin incidencias';
+        return '<tr><td>' + (p.protected ? '🔒 ' : '') + '<button type="button" class="link-fighter" data-profile-name="' + esc(p.name) + '">' + esc(p.name) + '</button></td>' +
+          '<td>' + (susp ? '<span class="badge red">Baja ' + CAR.formatCountdown(susp.remMs) + '</span>' : '<span class="badge ok">Apto</span>') + '</td>' +
+          '<td>' + Math.round(c.damage || 0) + '%</td><td class="muted">' + esc(lastInj) + '</td></tr>';
+      }).join('') + '</tbody></table>';
+  }
+
+  // ==================== CARRERA ====================
+  function renderCareer() {
+    if (!state.profiles.length) { $('#career-table').innerHTML = '<div class="muted">Sin competidores en plantilla.</div>'; }
+    else {
+      const rows = state.profiles.slice().sort((a, b) => ELO.getRating(state.elo, b.name) - ELO.getRating(state.elo, a.name));
+      $('#career-table').innerHTML = '<table class="tbl"><thead><tr><th>#</th><th>Competidor</th><th>ELO</th><th>V-D</th><th>Tirones</th><th>Racha</th><th>Pico kgf</th><th>Estado</th></tr></thead><tbody>' +
+        rows.map((p, i) => {
+          const c = CAR.ensureCareer(p), r = ELO.getRating(state.elo, p.name);
+          const susp = CAR.getActiveSuspension(state.medSusp, p.name);
+          return '<tr><td>' + (i + 1) + '</td><td>' + (p.protected ? '🔒 ' : '') + '<button type="button" class="link-fighter" data-profile-name="' + esc(p.name) + '">' + esc(p.name) + '</button></td>' +
+            '<td><b>' + r + '</b></td><td>' + c.wins + '-' + c.losses + '</td><td>' + c.pullsWon + '-' + c.pullsLost + '</td><td>' + c.streak + ' (máx ' + c.bestStreak + ')</td><td>' + (c.peakForceKgf || 0) + '</td>' +
+            '<td>' + (susp ? '<span class="badge red">Baja ' + susp.daysLeft + 'd</span>' : '<span class="badge ok">Apto</span>') + '</td></tr>';
+        }).join('') + '</tbody></table>';
+    }
+    $('#fights-history').innerHTML = state.fights.length
+      ? '<table class="tbl"><thead><tr><th>Duelo</th><th>Ganador</th><th>Marcador</th><th>Método</th><th>Superficie</th><th>Picos kgf</th></tr></thead><tbody>' +
+        state.fights.slice(0, 25).map((f) => '<tr><td>' + esc(f.nameA) + ' vs ' + esc(f.nameB) + '</td><td><b>' + esc(f.winnerName) + '</b></td><td>' + (f.scores ? f.scores.join('–') : '') + '</td><td class="muted">' + esc(f.method) + '</td><td>' + esc(f.surfaceName) + '</td><td>' + f.peakA + ' / ' + f.peakB + '</td></tr>').join('') + '</tbody></table>'
+      : '<div class="muted">Todavía no se ha disputado ningún duelo.</div>';
+  }
+
+  // ==================== TORNEO ====================
+  function renderPPVBox() {
+    const w = $('#ppv-countdown-wrap');
+    if (!w) return;
+    w.innerHTML = CD.renderBoxHTML(state.countdown, Date.now());
+    const bFs = $('#btn-ppv-fs'), b15 = $('#btn-ppv-15m'), bNow = $('#btn-ppv-now');
+    if (bFs) bFs.onclick = () => { if (w.requestFullscreen) w.requestFullscreen().catch(() => {}); };
+    if (b15) b15.onclick = () => { state.countdown.targetTs = Date.now() + 15 * 60000; saveMetaAll(); renderPPVBox(); };
+    if (bNow) bNow.onclick = () => { state.countdown.targetTs = Date.now() - 1000; saveMetaAll(); renderPPVBox(); };
+  }
+
+  function renderTourney() {
+    renderPPVBox();
+    const t = state.tourney;
+    $('#tourney-active').classList.toggle('hidden', !t);
+    if (!t) return;
+    const fmtName = t.format === 'double' ? 'Doble Eliminación TWIF' : (t.format === 'league' ? 'Liga + Playoffs Top 4' : 'Eliminación Directa');
+    $('#tourney-title').textContent = 'Edición #' + t.edition + ' · ' + fmtName + ' · ' + (ENG.SURFACES[t.opts.surface] ? ENG.SURFACES[t.opts.surface].short : t.opts.surface);
+
+    const next = TRN.nextPlayable(t);
+    $('#btn-t-play-next').disabled = !next;
+    $('#btn-t-sim-next').disabled = !next;
+    $('#btn-t-sim-all').disabled = !next;
+
+    if (next) {
+      const pA = findProfileById(next.a), pB = findProfileById(next.b);
+      $('#tourney-faceoff').innerHTML = (pA && pB) ? BCAST.renderFaceOff(pA, pB, { surface: t.opts.surface, bestOf: next.bestOf }) : '';
+    } else { $('#tourney-faceoff').innerHTML = ''; }
+
+    // Podio + Desafío Alba
+    if (t.finished) {
+      const cNm = TRN.nameOf(t, t.champion), rNm = TRN.nameOf(t, t.runnerUp), tNm = TRN.nameOf(t, t.third);
+      const alba = getAlbaProfile();
+      const canAlba = alba && alba.id !== t.champion && !t.albaChallenge;
+      $('#tourney-podium').innerHTML = '<div class="podium-bar"><div>🥇 <b>Campeón:</b> ' + esc(cNm) + ' &nbsp;·&nbsp; 🥈 <b>Subcampeón:</b> ' + esc(rNm) + (t.third ? ' &nbsp;·&nbsp; 🥉 <b>3.º:</b> ' + esc(tNm) : '') + '</div>' +
+        (canAlba ? '<button type="button" class="btn warn small" id="btn-alba-challenge">🔒 Desafío Especial vs ' + esc(alba.name) + '</button>' : '') +
+        (t.albaChallenge ? '<span class="badge gold">Desafío 🔒 Alba: ganó ' + esc(t.albaChallenge.winnerName) + ' (' + t.albaChallenge.scores.join('–') + ')</span>' : '') +
+        '</div>';
+      const bAlba = $('#btn-alba-challenge');
+      if (bAlba) bAlba.onclick = () => {
+        const champP = findProfileById(t.champion);
+        if (champP && alba) { setView('combat'); startMatchLive(champP, alba, { bestOf: t.opts.finalBestOf || 3, surface: t.opts.surface, switchSides: true, isAlbaChallenge: true }); }
+      };
+    } else { $('#tourney-podium').innerHTML = ''; }
+
+    let html = '';
+    if (t.format === 'league') {
+      const tbl = TRN.computeLeagueTable(t);
+      html += '<table class="tbl"><thead><tr><th>#</th><th>Competidor</th><th>PJ</th><th>V</th><th>D</th><th>Tirones</th><th>Pts</th></tr></thead><tbody>' +
+        tbl.map((r, i) => '<tr><td>' + (i + 1) + '</td><td><b>' + esc(r.name) + '</b></td><td>' + r.played + '</td><td>' + r.wins + '</td><td>' + r.losses + '</td><td>' + r.pf + '-' + r.pa + '</td><td><b>' + r.pts + '</b></td></tr>').join('') + '</tbody></table><div class="mt12"></div>';
+    }
+    const visible = t.matches.filter((m) => !m.optional && !m.bye);
+    html += '<div class="bracket-grid">' + visible.map((m) => {
+      const isPlay = !m.winner && m.a && m.b;
+      const nA = TRN.nameOf(t, m.a), nB = TRN.nameOf(t, m.b);
+      return '<div class="m-card ' + (isPlay ? 'playable' : (m.winner ? 'done' : '')) + '">' +
+        '<div class="m-lbl"><span>' + esc(m.label) + '</span><span>Bo' + m.bestOf + '</span></div>' +
+        '<div class="m-slot ' + (m.winner && m.winner === m.a ? 'win' : '') + '"><span>🔴 ' + esc(nA) + '</span><b>' + (m.scores ? m.scores[0] : '') + '</b></div>' +
+        '<div class="m-slot ' + (m.winner && m.winner === m.b ? 'win' : '') + '"><span>🔵 ' + esc(nB) + '</span><b>' + (m.scores ? m.scores[1] : '') + '</b></div>' +
+      '</div>';
+    }).join('') + '</div>';
+    $('#tourney-bracket').innerHTML = html;
+  }
+
+  // ==================== SALÓN DE LA FAMA ====================
+  function renderHof() {
+    const b = state.belt;
+    $('#hof-belt').innerHTML = b && b.holder
+      ? '<div class="subcard"><div style="font-size:20px;font-weight:900;color:#fde047">👑 <button type="button" class="link-fighter" data-profile-name="' + esc(b.holder) + '">' + esc(b.holder) + '</button></div><div class="muted mt6">Defensas exitosas: <b>' + (b.defenses || 0) + '</b> · ' + esc(b.lastReason || '') + ' (' + esc(b.surface || '') + ')</div></div>'
+      : '<div class="muted">Vacante. Disputa un duelo o torneo para coronar al primer campeón.</div>';
+
+    const r = state.records || {};
+    $('#hof-records').innerHTML =
+      '<div class="kv"><span>⚡ Tirón más rápido</span><b>' + (r.fastestPull ? r.fastestPull.val + ' s · ' + esc(r.fastestPull.holder) : '—') + '</b></div>' +
+      '<div class="kv"><span>💥 Mayor pico de tracción</span><b>' + (r.peakForce ? r.peakForce.val + ' kgf · ' + esc(r.peakForce.holder) : '—') + '</b></div>' +
+      '<div class="kv"><span>🔥 Remontada más épica</span><b>' + (r.bestComeback ? esc(r.bestComeback.holder) + ' vs ' + esc(r.bestComeback.opp) + ' (' + r.bestComeback.scores + ')' : '—') + '</b></div>' +
+      '<div class="kv"><span>🏆 Mayor racha de victorias</span><b>' + (r.bestStreak ? r.bestStreak.val + ' seguidas · ' + esc(r.bestStreak.holder) : '—') + '</b></div>';
+
+    const eloList = ELO.sorted(state.elo).slice(0, 15);
+    $('#hof-elo').innerHTML = eloList.length
+      ? '<table class="tbl"><thead><tr><th>#</th><th>Competidor</th><th>ELO</th><th>Pico</th><th>V-D</th></tr></thead><tbody>' +
+        eloList.map((e, i) => '<tr><td>' + (i + 1) + '</td><td><button type="button" class="link-fighter" data-profile-name="' + esc(e.name) + '">' + esc(e.name) + '</button></td><td><b>' + e.rating + '</b></td><td>' + e.peak + '</td><td>' + e.wins + '-' + e.losses + '</td></tr>').join('') + '</tbody></table>'
+      : '<div class="muted">Sin historial ELO aún.</div>';
+
+    const eds = (state.hof && state.hof.editions) || [];
+    $('#hof-editions').innerHTML = eds.length
+      ? '<table class="tbl"><thead><tr><th>Ed.</th><th>Campeón</th><th>Subcampeón</th><th>3.º</th><th>Formato</th></tr></thead><tbody>' +
+        eds.map((e) => '<tr><td>#' + e.edition + '</td><td>🥇 <b>' + esc(e.champion) + '</b></td><td>' + esc(e.runnerUp) + '</td><td>' + esc(e.third || '—') + '</td><td class="muted">' + esc(e.format) + '</td></tr>').join('') + '</tbody></table>'
+      : '<div class="muted">Aún no se ha completado ninguna edición de torneo.</div>';
+  }
+
+  // ==================== MODAL FICHA DE COMPETIDOR ====================
+  async function openProfileModal(name) {
+    await syncHeal();
+    const p = findProfileByName(name) || ENG.normalize({ name });
+    const modal = $('#profile-modal');
+    modal.innerHTML = PROF.renderModalHTML(p, { eloMap: state.elo, h2h: state.h2h, medSusp: state.medSusp, belt: state.belt });
+    modal.classList.remove('hidden');
+    const closeBtn = $('#btn-close-modal');
+    if (closeBtn) closeBtn.onclick = () => modal.classList.add('hidden');
+  }
+
+  // ==================== EVENTOS ====================
+  function downloadDataURL(url, filename) {
+    const a = document.createElement('a'); a.href = url; a.download = filename; a.click();
+  }
+
+  function bindEvents() {
+    $$('#tabs-top .tab').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+
+    // Toggles audio / voz (sin micrófono)
+    $('#btn-toggle-sfx').onclick = () => { AUDIO.setSfx(!AUDIO.isSfx()); $('#btn-toggle-sfx').textContent = AUDIO.isSfx() ? '🔔 SFX: ON' : '🔕 SFX: OFF'; };
+    $('#btn-toggle-voice').onclick = () => { AUDIO.setVoice(!AUDIO.isVoice()); $('#btn-toggle-voice').textContent = AUDIO.isVoice() ? '🔊 Locutor: ON' : '🔇 Locutor: OFF'; };
+
+    // Export / Import JSON / Reiniciar
+    $('#btn-export-json').onclick = async () => {
+      const data = await DB.exportAll();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      downloadDataURL(URL.createObjectURL(blob), 'sogatira-sim-backup.json');
+    };
+    $('#inp-import-json').onchange = async (ev) => {
+      const file = ev.target.files && ev.target.files[0]; if (!file) return;
+      try { await DB.importAll(JSON.parse(await file.text())); await loadAll(); renderCurrentView(); } catch (e) { alert('Error al importar JSON: ' + e.message); }
+      ev.target.value = '';
+    };
+    $('#btn-reset-all').onclick = async () => {
+      if (!confirm('¿Reiniciar todos los datos locales (perfiles no protegidos, torneo y ajustes)?')) return;
+      state.profiles = state.profiles.filter((p) => p.protected || CAR.isProtectedName(p.name));
+      state.tourney = null; state.fights = []; state.medSusp = {};
+      await DB.clearStore('fights'); await saveProfilesAll(); await saveMetaAll();
+      renderCurrentView();
+    };
+
+    // Competidor manual
+    $('#form-manual').onsubmit = async (ev) => {
+      ev.preventDefault();
+      const p = ENG.normalize({
+        name: $('#f-name').value, sex: $('#f-sex').value, age: $('#f-age').value,
+        height: $('#f-height').value, weight: $('#f-weight').value, bodyFat: $('#f-fat').value,
+        grip: $('#f-grip').value, legs: $('#f-legs').value, back: $('#f-back').value,
+        exp: $('#f-exp').value, skin: $('#f-skin').value, protected: $('#f-protected').checked
+      });
+      CAR.ensureCareer(p);
+      state.profiles.push(p); sortProfiles();
+      await saveProfilesAll();
+      $('#f-name').value = ''; $('#f-protected').checked = false;
+      renderSetup();
+    };
+
+    // Carga masiva (añadir / reemplazar respetando 🔒)
+    async function doBulk(replace) {
+      const parsed = BULK.parseBulk($('#bulk-text').value, { defSex: $('#bulk-def-sex').value });
+      if (replace) {
+        const kept = state.profiles.filter((p) => p.protected || CAR.isProtectedName(p.name));
+        const keptNames = new Set(kept.map((p) => ELO.normName(p.name)));
+        const added = parsed.ok.filter((p) => !keptNames.has(ELO.normName(p.name)));
+        added.forEach((p) => CAR.ensureCareer(p));
+        state.profiles = kept.concat(added);
+      } else {
+        parsed.ok.forEach((p) => { CAR.ensureCareer(p); state.profiles.push(p); });
+      }
+      sortProfiles(); await saveProfilesAll(); renderSetup();
+      $('#bulk-msg').textContent = 'Importados ' + parsed.ok.length + ' competidores' + (parsed.errors.length ? ' (' + parsed.errors.length + ' líneas omitidas)' : '') + '.';
+    }
+    $('#btn-bulk-add').onclick = () => doBulk(false);
+    $('#btn-bulk-replace').onclick = () => doBulk(true);
+    $('#btn-clear-roster').onclick = async () => {
+      state.profiles = state.profiles.filter((p) => p.protected || CAR.isProtectedName(p.name));
+      await saveProfilesAll(); renderSetup();
+    };
+
+    // Delegación global: fichas clicables, borrar, proteger, dar alta médica
+    document.addEventListener('click', async (ev) => {
+      const profBtn = ev.target.closest('[data-profile-name]');
+      if (profBtn) { openProfileModal(profBtn.dataset.profileName); return; }
+      const delBtn = ev.target.closest('[data-del-id]');
+      if (delBtn) {
+        const p = findProfileById(delBtn.dataset.delId);
+        if (p && !p.protected && !CAR.isProtectedName(p.name)) {
+          state.profiles = state.profiles.filter((x) => x.id !== p.id);
+          await saveProfilesAll(); renderSetup();
+        }
+        return;
+      }
+      const lockBtn = ev.target.closest('[data-lock-id]');
+      if (lockBtn) {
+        const p = findProfileById(lockBtn.dataset.lockId);
+        if (p && !CAR.isProtectedName(p.name)) { p.protected = !p.protected; sortProfiles(); await saveProfilesAll(); renderSetup(); }
+        return;
+      }
+      const clrSusp = ev.target.closest('[data-clear-susp]');
+      if (clrSusp) { CAR.clearSuspension(state.medSusp, clrSusp.dataset.clearSusp); await saveMetaAll(); renderMedical(); return; }
+      if (ev.target === $('#profile-modal')) $('#profile-modal').classList.add('hidden');
+    });
+
+    // Controles de combate
+    $('#sel-a').onchange = $('#sel-b').onchange = $('#sel-surface').onchange = () => { if (!state.activeMatch || state.activeMatch.committed) { state.activeMatch = null; renderIdleArena(); } };
+    $('#btn-swap-sides').onclick = () => { const a = $('#sel-a').value, b = $('#sel-b').value; $('#sel-a').value = b; $('#sel-b').value = a; state.activeMatch = null; renderIdleArena(); };
+    $('#sel-speed').onchange = () => { if (state.activeMatch && state.activeMatch.playing) schedulePlayback(); };
+    $('#btn-start-match').onclick = () => { const { pA, pB } = getSelectedPair(); if (pA && pB && pA.id !== pB.id) startMatchLive(pA, pB); };
+    $('#btn-pause-match').onclick = () => {
+      const am = state.activeMatch; if (!am || am.committed) return;
+      am.playing = !am.playing;
+      $('#btn-pause-match').textContent = am.playing ? '⏸ Pausa' : '▶ Reanudar';
+      if (am.playing) schedulePlayback(); else stopActiveTimer();
+    };
+    $('#btn-skip-match').onclick = () => {
+      const am = state.activeMatch; if (!am || am.committed) return;
+      stopActiveTimer();
+      am.ptr = Math.max(0, am.flatSteps.length - 1);
+      stepPlayback();
+    };
+    $('#btn-dl-poster').onclick = () => {
+      const { pA, pB } = getSelectedPair();
+      const url = BCAST.generatePosterDataURL('SOGATIRA 1v1 · DUELO ESTELAR', '4,0 metros de pura tracción y agarre', pA, pB, { surface: $('#sel-surface').value, bestOf: Number($('#sel-bestof').value) || 3 });
+      downloadDataURL(url, 'sogatira-poster-1200x675.png');
+    };
+    $('#btn-back-tourney').onclick = () => setView('tourney');
+
+    // Laboratorio 100 duelos
+    $('#btn-run-lab').onclick = () => {
+      const { pA, pB } = getSelectedPair(); if (!pA || !pB) return;
+      const lab = ENG.simulateLab(pA, pB, { bestOf: Number($('#sel-bestof').value) || 3, surface: $('#sel-surface').value, switchSides: $('#chk-switch-sides').checked }, 100);
+      $('#lab-output').innerHTML =
+        '<div class="kv"><span>🔴 ' + esc(pA.name) + '</span><b>' + lab.winsA + ' victorias (' + lab.pctA + '%) · pico medio ' + lab.avgPeakA + ' kgf</b></div>' +
+        '<div class="kv"><span>🔵 ' + esc(pB.name) + '</span><b>' + lab.winsB + ' victorias (' + lab.pctB + '%) · pico medio ' + lab.avgPeakB + ' kgf</b></div>' +
+        '<div class="kv"><span>Duración media / Remontadas / DQ</span><b>' + lab.avgDurSec + ' s · ' + lab.comebackPct + '% · ' + lab.dqPct + '%</b></div>' +
+        '<div class="kv"><span>Riesgo de baja médica (Rojo / Azul)</span><b>' + lab.injPctA + '% / ' + lab.injPctB + '%</b></div>';
+    };
+
+    // Descansar plantilla
+    $('#btn-rest-roster').onclick = async () => {
+      const now = Date.now();
+      state.profiles.forEach((p) => { const c = CAR.ensureCareer(p, now); c.damage = Math.max(0, Math.round((c.damage - 5) * 10) / 10); c.lastHealTs = now; });
+      await saveProfilesAll(); renderCareer();
+    };
+
+    // Torneo
+    $('#btn-create-tourney').onclick = async () => {
+      const div = $('#t-division').value;
+      let pool = state.profiles.filter((p) => div === 'open' || ENG.weightClassOf(p.weight).id === div);
+      if (pool.length < 2) { $('#tourney-msg').textContent = 'Se necesitan al menos 2 competidores en esta división.'; return; }
+      const seedMode = $('#t-seed').value;
+      if (seedMode === 'elo') pool = pool.slice().sort((a, b) => ELO.getRating(state.elo, b.name) - ELO.getRating(state.elo, a.name));
+      const bo = Number($('#t-bestof').value) || 3;
+      state.tourney = TRN.create(pool, {
+        format: $('#t-format').value, division: div, surface: $('#t-surface').value,
+        bestOf: bo, finalBestOf: bo === 1 ? 3 : 5, seedMode, edition: state.nextEdition++
+      });
+      await saveMetaAll();
+      $('#tourney-msg').textContent = 'Torneo Edición #' + state.tourney.edition + ' generado con ' + pool.length + ' competidores.';
+      renderTourney();
+    };
+    $('#btn-tourney-clear').onclick = async () => { state.tourney = null; await saveMetaAll(); renderTourney(); };
+    $('#btn-tourney-poster').onclick = () => {
+      const t = state.tourney, next = t ? TRN.nextPlayable(t) : null;
+      const pA = next ? findProfileById(next.a) : state.profiles[0];
+      const pB = next ? findProfileById(next.b) : state.profiles[1];
+      const url = BCAST.generatePosterDataURL(t ? ('TORNEO SOGATIRA · EDICIÓN #' + t.edition) : 'TORNEO OFICIAL SOGATIRA 1v1', 'Emisión PPV · Europe/Madrid', pA, pB, t ? t.opts : { surface: 'grass', bestOf: 3 });
+      downloadDataURL(url, 'sogatira-torneo-ppv-1200x675.png');
+    };
+    $('#btn-t-play-next').onclick = () => {
+      const next = TRN.nextPlayable(state.tourney); if (!next) return;
+      const pA = findProfileById(next.a), pB = findProfileById(next.b); if (!pA || !pB) return;
+      setView('combat');
+      startMatchLive(pA, pB, { bestOf: next.bestOf, surface: state.tourney.opts.surface, switchSides: true, tourneyMatchId: next.id });
+    };
+    $('#btn-t-sim-next').onclick = async () => {
+      const next = TRN.nextPlayable(state.tourney); if (!next) return;
+      const pA = findProfileById(next.a), pB = findProfileById(next.b); if (!pA || !pB) return;
+      const res = ENG.simulateMatch(pA, pB, { bestOf: next.bestOf, surface: state.tourney.opts.surface, switchSides: true });
+      await commitMatchOutcome(res, pA, pB, { tourneyMatchId: next.id });
+      renderTourney();
+    };
+    $('#btn-t-sim-all').onclick = async () => {
+      let guard = 0;
+      while (state.tourney && !state.tourney.finished && guard++ < 200) {
+        const next = TRN.nextPlayable(state.tourney); if (!next) break;
+        const pA = findProfileById(next.a), pB = findProfileById(next.b); if (!pA || !pB) break;
+        const res = ENG.simulateMatch(pA, pB, { bestOf: next.bestOf, surface: state.tourney.opts.surface, switchSides: true });
+        await commitMatchOutcome(res, pA, pB, { tourneyMatchId: next.id });
+      }
+      renderTourney();
+    };
+
+    // Actualización en tiempo real cada 60s + visibilitychange + reloj PPV 1s
+    setInterval(async () => { await syncHeal(); if (state.view === 'medical' || state.view === 'career') renderCurrentView(); }, 60000);
+    setInterval(() => { if (state.view === 'tourney') renderPPVBox(); }, 1000);
+    document.addEventListener('visibilitychange', async () => { if (!document.hidden) { await syncHeal(); renderCurrentView(); } });
+  }
+
+  // Exponer hook de diagnóstico seguro para tests automatizados
+  window.__TOW_APP__ = {
+    state, setView, renderArenaPreview: function (cfg) {
+      $('#arena-wrap').innerHTML = ARENA.renderArenaSVG(cfg);
+      if (cfg.history) $('#telemetry-wrap').innerHTML = ARENA.renderTelemetrySVG(cfg.history);
+      if (cfg.fatA && cfg.fatB) updateFatigueBars(cfg.fatA, cfg.fatB);
+    }
+  };
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  (async function init() {
+    bindEvents();
+    await loadAll();
+    setView('combat');
+  })();
+})();
