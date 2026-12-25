@@ -21,12 +21,13 @@
         '<div class="modal-id">' + FACES.avatarSVG(prof, 2) +
           '<div><h3>' + (prof.protected ? '🔒 ' : '') + esc(prof.name) + (isChamp ? ' <span class="badge gold">👑 Campeón</span>' : '') + '</h3>' +
           '<div class="muted">' + (prof.sex === 'F' ? 'Femenino' : 'Masculino') + ' · ' + prof.age + ' años · ' + prof.height + ' cm · ' + prof.weight + ' kg · ' + a.weightClass.name + '</div>' +
-          '<div class="mt6">' + (susp ? '<span class="badge red">🏥 BAJA MÉDICA (' + CAR.formatCountdown(susp.remMs) + ') · ' + esc(susp.reason) + '</span>' : '<span class="badge ok">✅ Apto para tirar</span>') + '</div></div>' +
+          '<div class="mt6">' + (a.style ? '<span class="style-pill ' + a.style.id + '">' + esc(a.style.short) + '</span> ' : '') + (susp ? '<span class="badge red">🏥 BAJA MÉDICA (' + CAR.formatCountdown(susp.remMs) + ') · ' + esc(susp.reason) + '</span>' : '<span class="badge ok">✅ Apto para tirar</span>') + '</div></div>' +
         '</div>' +
         '<button type="button" class="btn ghost" id="btn-close-modal">✕</button>' +
       '</div>' +
       '<div class="grid-2 mt12">' +
         '<div class="subcard"><h4>Biomecánica de Sogatira</h4>' +
+          '<div class="kv"><span>Estilo de tiro</span><b>' + (a.style ? esc(a.style.icon + ' ' + a.style.name) : '—') + '</b></div>' +
           '<div class="kv"><span>Índice general (OVR)</span><b>' + a.ovr + '</b></div>' +
           '<div class="kv"><span>Tracción máxima teórica</span><b>' + a.peakPullKgf + ' kgf</b></div>' +
           '<div class="kv"><span>Fuerza de agarre</span><b>' + a.gripKg + ' kg</b></div>' +

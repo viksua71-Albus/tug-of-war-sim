@@ -1,5 +1,5 @@
 /* Sogatira Sim 1v1 v1.2 — Service Worker */
-const CACHE = 'tug-of-war-sim-v1.2';
+const CACHE = 'tug-of-war-sim-v1.3';
 const ASSETS = [
   './', './index.html', './styles.css?v=1.2',
   './db.js?v=1.2', './engine.js?v=1.2', './arena.js?v=1.2', './faces.js?v=1.2',

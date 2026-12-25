@@ -1,4 +1,4 @@
-# Sogatira Sim 1v1 (v1.2)
+# Sogatira Sim 1v1 (v1.3)
 
 Simulador web estático (PWA para PC, español de España, sin micrófono) de **Sogatira 1 contra 1 (Tug of War)** con motor biomecánico real de tracción, agarre y fricción por superficie.
 
@@ -21,3 +21,10 @@ https://viksua71-albus.github.io/tug-of-war-sim/
 - **Colapso muscular (*Burnout*):** al caer cualquier fatiga por debajo del 20 %, fuerza cambio a *Anclaje defensivo* (y en cuádriceps provoca pérdida de estabilidad).
 - **Revisión arbitral en directo sin spoilers (`📺 REVISIÓN ARBITRAL EN CURSO`):** en finales milimétricos o 3.er aviso TWIF dudoso, bloquea marcador, veredicto y parte médico hasta el dictamen oficial.
 - **Clima/Terreno (`Seco` / `Lluvia` / `Barro intenso`) y Replay a cámara lenta (`0,25×` / `0,5×`):** modifica la fricción `μ` y el escenario SVG, con repetición en vivo de los últimos segundos decisivos sin alterar el resultado.
+
+### Novedades v1.3
+- **Huella y desgaste real del terreno (*Ground Rutting*):** excavación de huellas de talones (`rutDepth` 0–100 %) en césped/tierra/barro con bonus de fricción estática (+12 % a +16 %), penalización de −15 % si el rival te arranca fuera de la huella y surcos visibles en el SVG persistentes entre tirones de `Bo3`/`Bo5`.
+- **Tensión elástica y efecto látigo (*Rope Whip*):** onda elástica real en la cuerda SVG y desestabilización del atacante cuando cede la tensión de golpe.
+- **Estilos reales de tiro por antropometría y superficie:** `⚓ Anclaje bajo`, `📐 Tiro alto de espalda` y `⚡ Arranque corto explosivo` con modificadores reales y pills en el HUD y ficha.
+- **Estrategia real de Supermatch (*Frescura Supermatch* en Bo3/Bo5):** fatiga residual proporcional entre tirones diferenciando `⚡ Relámpago` (<6 s) vs `🔥 Guerra` (>20 s).
+- **Fatiga láctica crítica (>45 s) + Límite oficial opcional de 90 s:** `🔥 ZONA LÁCTICA` y cuenta atrás `⏱️ ÚLTIMOS 15 s · DESEMPATE POR METROS`.

@@ -360,6 +360,60 @@
       '<text x="' + cx + '" y="' + (y + 16.5) + '" text-anchor="middle" fill="#fff7ed" font-size="12.5" font-weight="900">' + text + '</text></g>';
   }
 
+  function drawGroundRuts(groundRuts, groundY, surfaceId) {
+    if (!groundRuts || !groundRuts.length || surfaceId === 'indoor') return '';
+    let out = '<g class="ground-ruts" data-ruts="1">';
+    for (let i = 0; i < groundRuts.length; i++) {
+      const r = groundRuts[i];
+      const d = clamp(Number(r.depth) || 0, 0, 100);
+      if (d < 10) continue;
+      const cx = (r.side === 0 ? 285 : 715) + (Number(r.pos) || 0) * 38;
+      const rx = 18 + (d / 100) * 18;
+      const ry = 3.5 + (d / 100) * 4.5;
+      const op = (0.35 + (d / 100) * 0.50).toFixed(2);
+      out += '<ellipse cx="' + cx.toFixed(1) + '" cy="' + (groundY + 5) + '" rx="' + rx.toFixed(1) + '" ry="' + ry.toFixed(1) + '" fill="#1c1108" opacity="' + op + '"/>' +
+        '<ellipse cx="' + (cx - 12).toFixed(1) + '" cy="' + (groundY + 2) + '" rx="' + (rx * 0.42).toFixed(1) + '" ry="' + (ry * 0.65).toFixed(1) + '" fill="#3f2712" opacity="' + op + '"/>' +
+        '<ellipse cx="' + (cx + 12).toFixed(1) + '" cy="' + (groundY + 2) + '" rx="' + (rx * 0.42).toFixed(1) + '" ry="' + (ry * 0.65).toFixed(1) + '" fill="#3f2712" opacity="' + op + '"/>' +
+        '<path d="M ' + (cx - rx * 0.7).toFixed(1) + ' ' + (groundY + 1) + ' Q ' + cx.toFixed(1) + ' ' + (groundY - 3 - (d / 35)).toFixed(1) + ' ' + (cx + rx * 0.7).toFixed(1) + ' ' + (groundY + 1) + '" fill="none" stroke="#78350f" stroke-width="2" opacity="' + op + '"/>';
+    }
+    return out + '</g>';
+  }
+
+  function uprootLabel(uprooted, side, hipX) {
+    if (!uprooted) return '';
+    const cx = clamp(hipX, 145, 855);
+    const y = 166;
+    return '<g class="uproot-badge" data-uproot="' + side + '">' +
+      '<rect x="' + (cx - 108) + '" y="' + y + '" width="216" height="22" rx="6" fill="rgba(120,53,15,0.94)" stroke="#f59e0b" stroke-width="1.3"/>' +
+      '<text x="' + cx + '" y="' + (y + 15) + '" text-anchor="middle" fill="#fef3c7" font-size="11" font-weight="800">🕳️ ARRANCADO DE LA HUELLA</text></g>';
+  }
+
+  function drawRopeGraphic(ropeStart, ropeEnd, ropeY, ropeWhip, whipPhase, braid) {
+    if (!ropeWhip) {
+      return '<rect x="' + ropeStart + '" y="' + (ropeY - 4.5) + '" width="' + (ropeEnd - ropeStart) + '" height="9" rx="4.5" fill="url(#ropeGrad)" stroke="#78350f" stroke-width="1.4"/>' + braid;
+    }
+    const sign = (whipPhase % 2 === 0) ? 1 : -1;
+    const amp = 11 * sign;
+    const span = ropeEnd - ropeStart;
+    const x1 = ropeStart + span * 0.25, x2 = ropeStart + span * 0.5, x3 = ropeStart + span * 0.75;
+    const d = 'M ' + ropeStart.toFixed(1) + ' ' + ropeY +
+      ' Q ' + x1.toFixed(1) + ' ' + (ropeY + amp).toFixed(1) + ', ' + x2.toFixed(1) + ' ' + ropeY +
+      ' T ' + ropeEnd.toFixed(1) + ' ' + ropeY;
+    const dGlow = 'M ' + ropeStart.toFixed(1) + ' ' + (ropeY - 7) +
+      ' Q ' + x1.toFixed(1) + ' ' + (ropeY - 7 + amp * 1.15).toFixed(1) + ', ' + x2.toFixed(1) + ' ' + (ropeY - 7) +
+      ' T ' + ropeEnd.toFixed(1) + ' ' + (ropeY - 7);
+    const dGlow2 = 'M ' + ropeStart.toFixed(1) + ' ' + (ropeY + 7) +
+      ' Q ' + x3.toFixed(1) + ' ' + (ropeY + 7 - amp * 1.15).toFixed(1) + ', ' + ropeEnd.toFixed(1) + ' ' + (ropeY + 7);
+    return '<g class="rope-whip-fx" data-rope-whip="1">' +
+      '<path d="' + dGlow + '" fill="none" stroke="#fde047" stroke-width="2" stroke-dasharray="8 6" opacity="0.75"/>' +
+      '<path d="' + dGlow2 + '" fill="none" stroke="#fb923c" stroke-width="1.8" stroke-dasharray="6 6" opacity="0.65"/>' +
+      '<path d="' + d + '" fill="none" stroke="#78350f" stroke-width="11" stroke-linecap="round"/>' +
+      '<path d="' + d + '" fill="none" stroke="url(#ropeGrad)" stroke-width="8.2" stroke-linecap="round"/>' +
+      '<rect x="395" y="114" width="210" height="22" rx="6" fill="rgba(180,83,9,0.95)" stroke="#fde047" stroke-width="1.5"/>' +
+      '<text x="500" y="129" text-anchor="middle" fill="#fffbeb" font-size="12" font-weight="900">〰️ LATIGAZO DE CUERDA</text>' +
+      '</g>';
+  }
+
   function pickPose(posture, cfg) {
     if (posture === 'fallen') return drawFallen(cfg);
     if (posture === 'stumbling') return drawStumbling(cfg);
@@ -384,6 +438,11 @@
     const reviewReason = s.reviewReason || '';
     const replaySpeed = s.replaySpeed || null;
     const ropeSlipA = !!s.ropeSlipA, ropeSlipB = !!s.ropeSlipB;
+    const groundRuts = Array.isArray(s.groundRuts) ? s.groundRuts : [];
+    const uprootedA = !!s.uprootedA, uprootedB = !!s.uprootedB;
+    const ropeWhip = !!s.ropeWhip, whipPhase = Number(s.whipPhase) || 0;
+    const lacticZone = !!s.lacticZone;
+    const countdown15 = s.countdown15 != null ? Number(s.countdown15) : null;
 
     const groundY = 335, ropeY = 248;
     const flagX = 500 + pos * 80;
@@ -455,9 +514,10 @@
       '<rect x="0" y="0" width="1000" height="' + groundY + '" fill="url(#skyGrad)"/>' +
       '<ellipse cx="220" cy="70" rx="180" ry="60" fill="rgba(239,68,68,0.06)"/>' +
       '<ellipse cx="780" cy="70" rx="180" ry="60" fill="rgba(56,189,248,0.06)"/>' +
-      (reviewActive ? '' : '<text x="500" y="76" text-anchor="middle" fill="#94a3b8" font-size="10.5" font-weight="700" letter-spacing="2.0">' + surface.label + (weather === 'mud' ? ' · 🟤 BARRO INTENSO' : (weather === 'rain' ? ' · 🌧️ LLUVIA / MOJADO' : '')) + '</text>') +
+      ((reviewActive || countdown15 != null) ? '' : '<text x="500" y="76" text-anchor="middle" fill="#94a3b8" font-size="10.5" font-weight="700" letter-spacing="2.0">' + surface.label + (weather === 'mud' ? ' · 🟤 BARRO INTENSO' : (weather === 'rain' ? ' · 🌧️ LLUVIA / MOJADO' : '')) + '</text>') +
       '<rect x="0" y="' + groundY + '" width="1000" height="' + (410 - groundY) + '" fill="url(#groundGrad)"/>' +
       weatherOverlay(weather, groundY) +
+      drawGroundRuts(groundRuts, groundY, s.surface || 'grass') +
       '<rect x="0" y="' + groundY + '" width="1000" height="4" fill="rgba(255,255,255,0.18)"/>' +
       '<rect x="0" y="' + groundY + '" width="180" height="44" fill="rgba(239,68,68,' + (0.14 + redGlow * 0.45).toFixed(2) + ')"/>' +
       '<rect x="820" y="' + groundY + '" width="180" height="44" fill="rgba(56,189,248,' + (0.14 + blueGlow * 0.45).toFixed(2) + ')"/>' +
@@ -471,8 +531,7 @@
       '<rect x="726" y="88" width="188" height="22" rx="6" fill="rgba(12,74,110,' + (0.65 + blueGlow * 0.35).toFixed(2) + ')" stroke="#38bdf8" stroke-width="1"/>' +
       '<text x="820" y="103" text-anchor="middle" fill="#bae6fd" font-size="11" font-weight="800">+4,0 m · GANA AZUL</text>' +
       ticks + tension +
-      '<rect x="' + ropeStart + '" y="' + (ropeY - 4.5) + '" width="' + (ropeEnd - ropeStart) + '" height="9" rx="4.5" fill="url(#ropeGrad)" stroke="#78350f" stroke-width="1.4"/>' +
-      braid +
+      drawRopeGraphic(ropeStart, ropeEnd, ropeY, ropeWhip, whipPhase, braid) +
       '<g class="center-flag">' +
       '<line x1="' + flagX + '" y1="' + (ropeY - 26) + '" x2="' + flagX + '" y2="' + (ropeY + 38) + '" stroke="#fde047" stroke-width="2" opacity="0.85"/>' +
       '<rect x="' + (flagX - 5) + '" y="' + (ropeY - 6) + '" width="10" height="12" rx="2" fill="#eab308" stroke="#78350f" stroke-width="1.2"/>' +
@@ -484,6 +543,9 @@
       pickPose(postureB, { prof: profB, side: 1, hipX: hipBX, ropeY, leanDeg: leanB, isLosing: pos < -0.65 && winner !== 1, isWinner: winner === 1, tactic: tacB, forceKgf: fB }) +
       postureLabel(postureA, 0, hipAX) + postureLabel(postureB, 1, hipBX) +
       ropeSlipFX(ropeSlipA, 0, hipAX, ropeY) + ropeSlipFX(ropeSlipB, 1, hipBX, ropeY) +
+      uprootLabel(uprootedA, 0, hipAX) + uprootLabel(uprootedB, 1, hipBX) +
+      (lacticZone ? '<g class="lactic-badge" data-lactic="1"><rect x="822" y="14" width="164" height="32" rx="8" fill="rgba(153,27,27,0.95)" stroke="#fbbf24" stroke-width="1.6"/><text x="904" y="34.5" text-anchor="middle" fill="#fef3c7" font-size="12.5" font-weight="900">🔥 ZONA LÁCTICA</text></g>' : '') +
+      (countdown15 != null && !reviewActive ? '<g class="timelimit-cd" data-timelimit-cd="1"><rect x="275" y="54" width="450" height="22" rx="6" fill="rgba(127,29,29,0.94)" stroke="#facc15" stroke-width="1.3"/><text x="500" y="69" text-anchor="middle" fill="#fef08a" font-size="11.5" font-weight="900">⏱️ ÚLTIMOS ' + countdown15 + ' s · DESEMPATE POR METROS</text></g>' : '') +
       (reviewActive ? '<g class="review-overlay" data-review="1"><rect x="' + (flagX - 48) + '" y="' + (ropeY - 56) + '" width="96" height="108" rx="10" fill="none" stroke="#facc15" stroke-width="2.4" stroke-dasharray="7 4"/>' + (reviewReason ? '<rect x="280" y="54" width="440" height="22" rx="6" fill="rgba(15,23,42,0.92)" stroke="#eab308" stroke-width="1"/><text x="500" y="69" text-anchor="middle" fill="#fde047" font-size="11" font-weight="700">' + esc(reviewReason) + '</text>' : '') + '</g>' : '') +
       (replaySpeed ? '<g class="replay-badge" data-replay="' + replaySpeed + '"><rect x="14" y="14" width="160" height="32" rx="8" fill="rgba(185,28,28,0.95)" stroke="#fca5a5" stroke-width="1.6"/><text x="94" y="34.5" text-anchor="middle" fill="#fff" font-size="13" font-weight="900">🔴 REPLAY ' + String(replaySpeed).replace('.', ',') + '×</text></g>' : '') +
       '<rect x="190" y="10" width="620" height="40" rx="10" fill="' + bannerBg + '" stroke="' + bannerBorder + '" stroke-width="1.8"/>' +

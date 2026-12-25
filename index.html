@@ -8,13 +8,13 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <title>Sogatira Sim 1v1 v1.2 · Simulador de tracción y torneos TWIF</title>
-  <link rel="stylesheet" href="styles.css?v=1.2">
+  <link rel="stylesheet" href="styles.css?v=1.3">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="brand-ico">🪢</span>
-      <div><b>SOGATIRA</b> <span class="brand-sub">SIM 1v1</span> <span class="ver">v1.2</span></div>
+      <div><b>SOGATIRA</b> <span class="brand-sub">SIM 1v1</span> <span class="ver">v1.3</span></div>
     </div>
     <nav class="tabs" id="tabs-top" aria-label="Secciones">
       <button class="tab" data-view="setup" type="button">Competidores</button>
@@ -121,6 +121,7 @@
             </select>
           </label>
           <label class="chk-inline"><input type="checkbox" id="chk-switch-sides" checked> Cambio de lado</label>
+          <label class="chk-inline"><input type="checkbox" id="chk-timelimit-90"> ⏱️ Límite oficial (90 s)</label>
           <label>Velocidad
             <select id="sel-speed">
               <option value="1">1×</option>
@@ -151,6 +152,7 @@
           <div class="sb-side red">
             <div id="sb-name-a" class="sb-name">Esquina Roja</div>
             <div id="sb-meta-a" class="muted small-txt">—</div>
+            <div id="sb-style-a" class="style-pill-wrap"></div>
             <div class="foul-dots" id="sb-fouls-a">Faltas TWIF: 0/3</div>
           </div>
           <div class="sb-mid">
@@ -161,9 +163,12 @@
           <div class="sb-side blue">
             <div id="sb-name-b" class="sb-name">Esquina Azul</div>
             <div id="sb-meta-b" class="muted small-txt">—</div>
+            <div id="sb-style-b" class="style-pill-wrap"></div>
             <div class="foul-dots" id="sb-fouls-b">Faltas TWIF: 0/3</div>
           </div>
         </div>
+
+        <div id="supermatch-strip" class="supermatch-strip hidden"></div>
 
         <!-- Escenario SVG principal -->
         <div class="card arena-card">
@@ -306,6 +311,7 @@
               <option value="random">Sorteo aleatorio</option>
             </select>
           </label>
+          <label class="chk-inline"><input type="checkbox" id="t-timelimit-90"> ⏱️ Límite 90 s</label>
           <button type="button" class="btn primary" id="btn-create-tourney">⚡ Generar Torneo</button>
         </div>
         <div id="tourney-msg" class="muted mt6"></div>
@@ -356,20 +362,20 @@
   <!-- Modal Ficha de Competidor -->
   <div id="profile-modal" class="modal hidden" role="dialog" aria-modal="true"></div>
 
-  <script src="db.js?v=1.2"></script>
-  <script src="engine.js?v=1.2"></script>
-  <script src="arena.js?v=1.2"></script>
-  <script src="faces.js?v=1.2"></script>
-  <script src="audio.js?v=1.2"></script>
-  <script src="bulk.js?v=1.2"></script>
-  <script src="countdown.js?v=1.2"></script>
-  <script src="elo.js?v=1.2"></script>
-  <script src="career.js?v=1.2"></script>
-  <script src="tourney.js?v=1.2"></script>
-  <script src="hof.js?v=1.2"></script>
-  <script src="profile.js?v=1.2"></script>
-  <script src="compare.js?v=1.2"></script>
-  <script src="broadcast.js?v=1.2"></script>
-  <script src="app.js?v=1.2"></script>
+  <script src="db.js?v=1.3"></script>
+  <script src="engine.js?v=1.3"></script>
+  <script src="arena.js?v=1.3"></script>
+  <script src="faces.js?v=1.3"></script>
+  <script src="audio.js?v=1.3"></script>
+  <script src="bulk.js?v=1.3"></script>
+  <script src="countdown.js?v=1.3"></script>
+  <script src="elo.js?v=1.3"></script>
+  <script src="career.js?v=1.3"></script>
+  <script src="tourney.js?v=1.3"></script>
+  <script src="hof.js?v=1.3"></script>
+  <script src="profile.js?v=1.3"></script>
+  <script src="compare.js?v=1.3"></script>
+  <script src="broadcast.js?v=1.3"></script>
+  <script src="app.js?v=1.3"></script>
 </body>
 </html>

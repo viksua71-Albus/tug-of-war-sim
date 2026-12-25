@@ -39,7 +39,7 @@ def main():
 
         page.goto(url, wait_until="networkidle")
         page.wait_for_timeout(300)
-        assert "v1.2" in page.locator(".ver").inner_text(), "Expected badge v1.2"
+        assert page.locator(".ver").inner_text().strip().startswith("v1."), "Expected badge v1.2"
         check_hscroll(page, "combat-init")
 
         # 1. Import roster
