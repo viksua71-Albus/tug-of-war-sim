@@ -414,6 +414,31 @@
       '</g>';
   }
 
+  function v14EventBadges(side, hipX, ropeLock, scramble, cramp) {
+    const cx = clamp(hipX, 145, 855);
+    let out = '';
+    let y = 172;
+    if (ropeLock) {
+      out += '<g class="ropelock-badge" data-rope-lock="' + side + '">' +
+        '<rect x="' + (cx - 106) + '" y="' + y + '" width="212" height="22" rx="6" fill="rgba(127,29,29,0.95)" stroke="#facc15" stroke-width="1.4"/>' +
+        '<text x="' + cx + '" y="' + (y + 15) + '" text-anchor="middle" fill="#fef08a" font-size="11" font-weight="900">🪢 BLOQUEO DE CUERDA</text></g>';
+      y += 26;
+    }
+    if (scramble === 'ok') {
+      out += '<g class="scramble-badge" data-scramble="' + side + '">' +
+        '<rect x="' + (cx - 94) + '" y="' + y + '" width="188" height="22" rx="6" fill="rgba(20,83,45,0.95)" stroke="#4ade80" stroke-width="1.4"/>' +
+        '<text x="' + cx + '" y="' + (y + 15) + '" text-anchor="middle" fill="#dcfce7" font-size="11" font-weight="900">🔄 ¡REINCORPORACIÓN!</text></g>';
+      y += 26;
+    }
+    if (cramp) {
+      const cTxt = cramp === 'quads' ? '⚡ CALAMBRE CUÁDRICEPS' : '⚡ TIRÓN ESPALDA BAJA';
+      out += '<g class="cramp-badge" data-cramp="' + side + '">' +
+        '<rect x="' + (cx - 108) + '" y="' + y + '" width="216" height="22" rx="6" fill="rgba(153,27,27,0.96)" stroke="#fb923c" stroke-width="1.5"/>' +
+        '<text x="' + cx + '" y="' + (y + 15) + '" text-anchor="middle" fill="#fff7ed" font-size="11" font-weight="900">' + cTxt + '</text></g>';
+    }
+    return out;
+  }
+
   function pickPose(posture, cfg) {
     if (posture === 'fallen') return drawFallen(cfg);
     if (posture === 'stumbling') return drawStumbling(cfg);
@@ -443,6 +468,12 @@
     const ropeWhip = !!s.ropeWhip, whipPhase = Number(s.whipPhase) || 0;
     const lacticZone = !!s.lacticZone;
     const countdown15 = s.countdown15 != null ? Number(s.countdown15) : null;
+    const bodyAngleA = s.bodyAngleA != null ? Math.round(Number(s.bodyAngleA)) : 38;
+    const bodyAngleB = s.bodyAngleB != null ? Math.round(Number(s.bodyAngleB)) : 38;
+    const cadenceA = s.cadenceA || null, cadenceB = s.cadenceB || null;
+    const ropeLockA = !!s.ropeLockA, ropeLockB = !!s.ropeLockB;
+    const scrambleA = s.scrambleA || null, scrambleB = s.scrambleB || null;
+    const crampA = s.crampA || null, crampB = s.crampB || null;
 
     const groundY = 335, ropeY = 248;
     const flagX = 500 + pos * 80;
@@ -544,18 +575,19 @@
       postureLabel(postureA, 0, hipAX) + postureLabel(postureB, 1, hipBX) +
       ropeSlipFX(ropeSlipA, 0, hipAX, ropeY) + ropeSlipFX(ropeSlipB, 1, hipBX, ropeY) +
       uprootLabel(uprootedA, 0, hipAX) + uprootLabel(uprootedB, 1, hipBX) +
+      v14EventBadges(0, hipAX, ropeLockA, scrambleA, crampA) + v14EventBadges(1, hipBX, ropeLockB, scrambleB, crampB) +
       (lacticZone ? '<g class="lactic-badge" data-lactic="1"><rect x="822" y="14" width="164" height="32" rx="8" fill="rgba(153,27,27,0.95)" stroke="#fbbf24" stroke-width="1.6"/><text x="904" y="34.5" text-anchor="middle" fill="#fef3c7" font-size="12.5" font-weight="900">🔥 ZONA LÁCTICA</text></g>' : '') +
       (countdown15 != null && !reviewActive ? '<g class="timelimit-cd" data-timelimit-cd="1"><rect x="275" y="54" width="450" height="22" rx="6" fill="rgba(127,29,29,0.94)" stroke="#facc15" stroke-width="1.3"/><text x="500" y="69" text-anchor="middle" fill="#fef08a" font-size="11.5" font-weight="900">⏱️ ÚLTIMOS ' + countdown15 + ' s · DESEMPATE POR METROS</text></g>' : '') +
       (reviewActive ? '<g class="review-overlay" data-review="1"><rect x="' + (flagX - 48) + '" y="' + (ropeY - 56) + '" width="96" height="108" rx="10" fill="none" stroke="#facc15" stroke-width="2.4" stroke-dasharray="7 4"/>' + (reviewReason ? '<rect x="280" y="54" width="440" height="22" rx="6" fill="rgba(15,23,42,0.92)" stroke="#eab308" stroke-width="1"/><text x="500" y="69" text-anchor="middle" fill="#fde047" font-size="11" font-weight="700">' + esc(reviewReason) + '</text>' : '') + '</g>' : '') +
       (replaySpeed ? '<g class="replay-badge" data-replay="' + replaySpeed + '"><rect x="14" y="14" width="160" height="32" rx="8" fill="rgba(185,28,28,0.95)" stroke="#fca5a5" stroke-width="1.6"/><text x="94" y="34.5" text-anchor="middle" fill="#fff" font-size="13" font-weight="900">🔴 REPLAY ' + String(replaySpeed).replace('.', ',') + '×</text></g>' : '') +
       '<rect x="190" y="10" width="620" height="40" rx="10" fill="' + bannerBg + '" stroke="' + bannerBorder + '" stroke-width="1.8"/>' +
       '<text x="500" y="35" text-anchor="middle" fill="#f8fafc" font-size="15.5" font-weight="800" letter-spacing="0.3">' + esc(bannerText) + '</text>' +
-      '<rect x="16" y="370" width="375" height="28" rx="7" fill="rgba(15,23,42,0.88)" stroke="#ef4444" stroke-width="1.2"/>' +
-      '<text x="28" y="388" fill="#fca5a5" font-size="12" font-weight="800">🔴 ' + esc(profA.name.slice(0, 22)) + '</text>' +
-      '<text x="380" y="388" text-anchor="end" fill="#f8fafc" font-size="12" font-weight="700">' + tbA.icon + ' ' + tbA.text + ' · ' + fA.toFixed(0) + ' kgf</text>' +
-      '<rect x="609" y="370" width="375" height="28" rx="7" fill="rgba(15,23,42,0.88)" stroke="#38bdf8" stroke-width="1.2"/>' +
-      '<text x="621" y="388" fill="#7dd3fc" font-size="12" font-weight="800">🔵 ' + esc(profB.name.slice(0, 22)) + '</text>' +
-      '<text x="972" y="388" text-anchor="end" fill="#f8fafc" font-size="12" font-weight="700">' + tbB.icon + ' ' + tbB.text + ' · ' + fB.toFixed(0) + ' kgf</text>' +
+      '<rect x="12" y="370" width="430" height="28" rx="7" fill="rgba(15,23,42,0.90)" stroke="#ef4444" stroke-width="1.2"/>' +
+      '<text x="22" y="388" fill="#fca5a5" font-size="11.5" font-weight="800">🔴 ' + esc(profA.name.slice(0, 18)) + '</text>' +
+      '<text x="432" y="388" text-anchor="end" fill="#f8fafc" font-size="11.5" font-weight="700" data-lean-a="' + bodyAngleA + '">' + tbA.icon + ' ' + tbA.text + (cadenceA ? (cadenceA === 'steps' ? ' · 👣 Pasos' : ' · 💥 Tirones') : '') + ' · 📐 ' + bodyAngleA + '° · ' + fA.toFixed(0) + ' kgf</text>' +
+      '<rect x="558" y="370" width="430" height="28" rx="7" fill="rgba(15,23,42,0.90)" stroke="#38bdf8" stroke-width="1.2"/>' +
+      '<text x="568" y="388" fill="#7dd3fc" font-size="11.5" font-weight="800">🔵 ' + esc(profB.name.slice(0, 18)) + '</text>' +
+      '<text x="978" y="388" text-anchor="end" fill="#f8fafc" font-size="11.5" font-weight="700" data-lean-b="' + bodyAngleB + '">' + tbB.icon + ' ' + tbB.text + (cadenceB ? (cadenceB === 'steps' ? ' · 👣 Pasos' : ' · 💥 Tirones') : '') + ' · 📐 ' + bodyAngleB + '° · ' + fB.toFixed(0) + ' kgf</text>' +
       '</svg>';
   }
 

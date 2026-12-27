@@ -181,7 +181,7 @@
     return { pA, pB };
   }
 
-  function updateFatigueBars(fatA, fatB, palmA, palmB, burnA, burnB) {
+  function updateFatigueBars(fatA, fatB, palmA, palmB, burnA, burnB, meta) {
     ['grip', 'quads', 'back'].forEach((k) => {
       const vA = fatA ? fatA[k] : 100, vB = fatB ? fatB[k] : 100;
       $('#bar-a-' + k).style.width = vA + '%'; $('#val-a-' + k).textContent = vA + '%';
@@ -191,8 +191,24 @@
     if ($('#bar-a-palm')) { $('#bar-a-palm').style.width = pA + '%'; $('#val-a-palm').textContent = pA + '%'; }
     if ($('#bar-b-palm')) { $('#bar-b-palm').style.width = pB + '%'; $('#val-b-palm').textContent = pB + '%'; }
     const bLbl = { grip: 'AGARRE', quads: 'CUÁDRICEPS', back: 'LUMBAR' };
-    if ($('#burn-a')) $('#burn-a').innerHTML = (burnA || []).map((k) => '<span class="burn-pill">⚠️ COLAPSO ' + bLbl[k] + '</span>').join('');
-    if ($('#burn-b')) $('#burn-b').innerHTML = (burnB || []).map((k) => '<span class="burn-pill">⚠️ COLAPSO ' + bLbl[k] + '</span>').join('');
+    const m = meta || {};
+    const fmtTacMeta = (ang, cad) => {
+      const a = Math.round(ang != null ? ang : 44);
+      const aCls = a < 21 ? 'crit' : (a < 26 ? 'low' : '');
+      const cadHtml = cad === 'steps' ? '<span class="cad-pill steps">👣 Pasos coordinados</span>'
+        : (cad === 'jerk' ? '<span class="cad-pill jerk">💥 Tirones agresivos</span>' : '');
+      return '<span class="lean-pill ' + aCls + '">📐 Inclinación: ' + a + '°</span>' + cadHtml;
+    };
+    if ($('#tac-meta-a')) $('#tac-meta-a').innerHTML = fmtTacMeta(m.bodyAngleA, m.cadenceA);
+    if ($('#tac-meta-b')) $('#tac-meta-b').innerHTML = fmtTacMeta(m.bodyAngleB, m.cadenceB);
+    const fmtAlerts = (burn, cramp, scr) => {
+      let out = (burn || []).map((k) => '<span class="burn-pill">⚠️ COLAPSO ' + bLbl[k] + '</span>').join('');
+      if (cramp) out += '<span class="cramp-pill">⚡ ' + (cramp === 'quads' ? 'CALAMBRE CUÁDRICEPS' : 'TIRÓN ESPALDA BAJA') + '</span>';
+      if (scr === 'ok') out += '<span class="scramble-pill">🔄 REINCORPORACIÓN</span>';
+      return out;
+    };
+    if ($('#burn-a')) $('#burn-a').innerHTML = fmtAlerts(burnA, m.crampA, m.scrambleA);
+    if ($('#burn-b')) $('#burn-b').innerHTML = fmtAlerts(burnB, m.crampB, m.scrambleB);
   }
 
   function renderStyleFreshness(elId, styleObj, freshness) {
@@ -283,10 +299,20 @@
         ropeSlipA: st.ropeSlipA, ropeSlipB: st.ropeSlipB,
         groundRuts: st.groundRuts, uprootedA: st.uprootedA, uprootedB: st.uprootedB,
         ropeWhip: st.ropeWhip, whipPhase: st.whipPhase, lacticZone: st.lacticZone, countdown15: st.countdown15,
+        bodyAngleA: st.bodyAngleA, bodyAngleB: st.bodyAngleB,
+        cadenceA: st.cadenceA, cadenceB: st.cadenceB,
+        ropeLockA: st.ropeLockA, ropeLockB: st.ropeLockB,
+        scrambleA: st.scrambleA, scrambleB: st.scrambleB,
+        crampA: st.crampA, crampB: st.crampB,
+        bodyAngleA: st.bodyAngleA, bodyAngleB: st.bodyAngleB,
+        cadenceA: st.cadenceA, cadenceB: st.cadenceB,
+        ropeLockA: st.ropeLockA, ropeLockB: st.ropeLockB,
+        scrambleA: st.scrambleA, scrambleB: st.scrambleB,
+        crampA: st.crampA, crampB: st.crampB,
         surface: am.res.opts.surface, weather: am.res.opts.weather,
         winner: isEnd ? lastPull.winner : null, replaySpeed: speed
       });
-      updateFatigueBars(st.fatA, st.fatB, st.palmWearA, st.palmWearB, st.burnoutA, st.burnoutB);
+      updateFatigueBars(st.fatA, st.fatB, st.palmWearA, st.palmWearB, st.burnoutA, st.burnoutB, st);
     renderStyleFreshness('#sb-style-a', am.res.anthA && am.res.anthA.style, st.freshnessA);
     renderStyleFreshness('#sb-style-b', am.res.anthB && am.res.anthB.style, st.freshnessB);
     };
@@ -408,6 +434,11 @@
         postureA: st.postureA, postureB: st.postureB, balanceA: st.balanceA, balanceB: st.balanceB,
         groundRuts: st.groundRuts, uprootedA: st.uprootedA, uprootedB: st.uprootedB,
         ropeWhip: st.ropeWhip, whipPhase: st.whipPhase, lacticZone: st.lacticZone, countdown15: st.countdown15,
+        bodyAngleA: st.bodyAngleA, bodyAngleB: st.bodyAngleB,
+        cadenceA: st.cadenceA, cadenceB: st.cadenceB,
+        ropeLockA: st.ropeLockA, ropeLockB: st.ropeLockB,
+        scrambleA: st.scrambleA, scrambleB: st.scrambleB,
+        crampA: st.crampA, crampB: st.crampB,
         surface: am.res.opts.surface, weather: am.res.opts.weather,
         winner: null, reviewActive: true, reviewReason: frame.review.reason
       });
@@ -424,7 +455,7 @@
       const isFall = st.event.includes('CAE AL SUELO') || st.event.includes('pierde el apoyo') || st.event.includes('COLAPSO');
       const isSlip = st.event.includes('RESBALÓN') || st.event.includes('HUELLA');
       const isWhip = st.event.includes('LATIGAZO');
-      const isLactic = st.event.includes('LÁCTICA');
+      const isLactic = st.event.includes('LÁCTICA') || st.event.includes('CALAMBRE') || st.event.includes('TIRÓN EN ESPALDA');
       appendLog((st.startPhase ? '[Salida] ' : '[' + st.t.toFixed(1) + 's] ') + st.event, isFoul ? 'foul' : (isLactic ? 'lactic' : (isWhip ? 'whip' : (isSlip ? 'slip' : (isFall ? 'fall' : '')))));
       if (isFoul && !st.startPhase) AUDIO.playFoul();
     }
@@ -447,7 +478,7 @@
       surface: am.res.opts.surface, weather: am.res.opts.weather, winner: frame.pullWinner
     });
     $('#telemetry-wrap').innerHTML = ARENA.renderTelemetrySVG(am.history);
-    updateFatigueBars(st.fatA, st.fatB, st.palmWearA, st.palmWearB, st.burnoutA, st.burnoutB);
+    updateFatigueBars(st.fatA, st.fatB, st.palmWearA, st.palmWearB, st.burnoutA, st.burnoutB, st);
 
     if (frame.isLast) {
       const wName = frame.pullWinner === 0 ? am.profA.name : am.profB.name;

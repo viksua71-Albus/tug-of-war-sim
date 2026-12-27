@@ -1,4 +1,4 @@
-# Sogatira Sim 1v1 (v1.3)
+# Sogatira Sim 1v1 (v1.4)
 
 Simulador web estático (PWA para PC, español de España, sin micrófono) de **Sogatira 1 contra 1 (Tug of War)** con motor biomecánico real de tracción, agarre y fricción por superficie.
 
@@ -28,3 +28,10 @@ https://viksua71-albus.github.io/tug-of-war-sim/
 - **Estilos reales de tiro por antropometría y superficie:** `⚓ Anclaje bajo`, `📐 Tiro alto de espalda` y `⚡ Arranque corto explosivo` con modificadores reales y pills en el HUD y ficha.
 - **Estrategia real de Supermatch (*Frescura Supermatch* en Bo3/Bo5):** fatiga residual proporcional entre tirones diferenciando `⚡ Relámpago` (<6 s) vs `🔥 Guerra` (>20 s).
 - **Fatiga láctica crítica (>45 s) + Límite oficial opcional de 90 s:** `🔥 ZONA LÁCTICA` y cuenta atrás `⏱️ ÚLTIMOS 15 s · DESEMPATE POR METROS`.
+
+### Novedades v1.4
+- **Ángulo real de inclinación corporal y falta por «Sentarse» (*Lean Angle & Sitting Foul*, `📐 Inclinación`):** ángulo dinámico de `48°` a `18°` reflejado en la pose SVG y en el HUD; tumbarse multiplica la tracción, pero caer por debajo de `20°` al patinar o soltar tensión provoca falta TWIF real por *Sitting*.
+- **Falta oficial de «Bloqueo de cuerda» (*Rope Lock*):** cuando el agarre o la palma están al límite en *Anclaje*, riesgo real de bloqueo ilegal contra brazo/axila (`🪢 Bloqueo de cuerda`), integrado en faltas/revisión arbitral sin spoilers y con carga médica sobre hombro/antebrazo.
+- **Cadencia de pasos atrás vs tirones bruscos (*Step-Back Cadence*):** alternancia automática entre `👣 Pasos coordinados` (estabilidad en lluvia/barro) y `💥 Tirones agresivos` (mayor arranque de huella a costa de desgaste y resbalón).
+- **Reincorporación tras caída (*Scramble Recovery*):** intento real de levantarse sobre la marcha (`🔄 REINCORPORACIÓN`) si cae lejos de la derrota (`< 2,6 m`) conservando piernas/espalda, cediendo terreno real o fallando en barro intenso.
+- **Calambre o tirón agudo en mitad de la tirada (*In-Match Muscle Cramp*):** en *Zona Láctica* o Supermatch con baja frescura, `⚡ CALAMBRE EN CUÁDRICEPS` / `⚡ TIRÓN EN ESPALDA BAJA` en directo que desploma la tracción temporalmente y se traslada al parte médico oficial con días de baja reales.

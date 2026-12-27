@@ -1,4 +1,4 @@
-/* Sogatira Sim 1v1 v1.3 — Motor biomecánico real de Sogatira 1v1 (Tug of War).
+/* Sogatira Sim 1v1 v1.4 — Motor biomecánico real de Sogatira 1v1 (Tug of War).
    Incluye:
    - Protocolo oficial de salida arbitral con salidas en falso e impulso de reacción
    - Clima/terreno real (Seco / Lluvia / Barro intenso)
@@ -74,6 +74,11 @@
     anchor: { id: 'anchor', name: 'Anclaje defensivo', icon: '⚓', forceMul: 0.94, resistMul: 1.15, drainMul: 0.78 },
     surge:  { id: 'surge',  name: 'Tirón explosivo',   icon: '⚡', forceMul: 1.19, resistMul: 0.96, drainMul: 1.48 },
     grind:  { id: 'grind',  name: 'Ritmo de desgaste', icon: '🔥', forceMul: 1.05, resistMul: 1.04, drainMul: 1.02 }
+  };
+
+  const CADENCES = {
+    steps: { id: 'steps', icon: '👣', name: 'Pasos coordinados', forceMul: 0.98, resistMul: 1.02, drainMul: 0.92, slipMul: 0.70, uprootMul: 1.00 },
+    jerk:  { id: 'jerk',  icon: '💥', name: 'Tirones agresivos', forceMul: 1.04, resistMul: 0.97, drainMul: 1.14, slipMul: 1.15, uprootMul: 1.35 }
   };
 
   const FOUL_TYPES = [
@@ -194,7 +199,7 @@
     return 'anchor';
   }
 
-  function computePullForce(anth, surfId, effMu, fat, palmWear, tacticKey, leanBonus, carryPenalty, reactionBoost, rutMuMul, rng) {
+  function computePullForce(anth, surfId, effMu, fat, palmWear, tacticKey, leanBonus, carryPenalty, reactionBoost, rutMuMul, bodyAngle, cadenceKey, crampMul, rng) {
     const tac = TACTICS[tacticKey] || TACTICS.grind;
     const styleId = anth.style ? anth.style.id : 'low_anchor';
     const palmMul = 1 - clamp(palmWear || 0, 0, 100) * 0.002; // hasta -20 % de retención de agarre
@@ -215,15 +220,19 @@
     }
 
     const muscleF = (anth.quadForceKg * 0.44 * qEff + anth.lumbarTorque * 0.33 * bEff + anth.gripKg * 0.46 * gEff);
-    const frictionCap = anth.anchorMass * anth.muBase * effMu * styleMuMul * (rutMuMul || 1.0) * (0.94 + leanBonus * 0.16) * tac.resistMul;
-    const raw = Math.min(muscleF * tac.forceMul * styleForceMul, frictionCap * 1.18) * (0.72 + 0.28 * gEff);
+    const cad = cadenceKey && CADENCES[cadenceKey] ? CADENCES[cadenceKey] : null;
+    const angleBonus = 1 + clamp((36 - (bodyAngle != null ? bodyAngle : 36)) * 0.0055, -0.07, 0.10); // Tumbarse multiplica tracción
+    const frictionCap = anth.anchorMass * anth.muBase * effMu * styleMuMul * (rutMuMul || 1.0) * angleBonus * (0.94 + leanBonus * 0.16) * tac.resistMul * (cad ? cad.resistMul : 1.0);
+    const raw = Math.min(muscleF * tac.forceMul * styleForceMul * (cad ? cad.forceMul : 1.0), frictionCap * 1.18) * (0.72 + 0.28 * gEff);
     const noise = 0.95 + rng() * 0.10;
-    return Math.max(18, raw * (1 - carryPenalty) * (1 + (reactionBoost || 0)) * noise);
+    return Math.max(14, raw * (1 - carryPenalty) * (1 + (reactionBoost || 0)) * (crampMul != null ? crampMul : 1.0) * noise);
   }
 
-  function assessMedical(prof, anth, maxStrain, finalFat, pullCount, rng, falls, palmWear) {
+  function assessMedical(prof, anth, maxStrain, finalFat, pullCount, rng, falls, palmWear, matchCramps, ropeLocks) {
     falls = falls || 0;
     palmWear = palmWear || 0;
+    matchCramps = Array.isArray(matchCramps) ? matchCramps : [];
+    ropeLocks = ropeLocks || 0;
     const injuries = [];
     const lowGrip = 100 - finalFat.grip;
     const lowQuads = 100 - finalFat.quads;
@@ -283,6 +292,40 @@
       });
     }
 
+    // Lesiones directas por calambre / tirón agudo sufrido en directo
+    for (const cr of matchCramps) {
+      if (cr.zone === 'quad' && !injuries.some((i) => i.zone === 'quad')) {
+        const sev = cr.severe ? 'grave' : 'moderada';
+        injuries.push({
+          zone: 'quad',
+          name: sev === 'grave' ? 'Tirón fibrilar agudo de cuádriceps (en directo)' : 'Calambre muscular agudo de cuádriceps (en directo)',
+          severity: sev,
+          days: sev === 'grave' ? 9 + Math.floor(rng() * 6) : 4 + Math.floor(rng() * 4),
+          damage: sev === 'grave' ? 20 : 12
+        });
+      }
+      if (cr.zone === 'lumbar' && !injuries.some((i) => i.zone === 'lumbar')) {
+        const sev = cr.severe ? 'grave' : 'moderada';
+        injuries.push({
+          zone: 'lumbar',
+          name: sev === 'grave' ? 'Tirón lumbar agudo en mitad de la tirada' : 'Contractura lumbar aguda (en directo)',
+          severity: sev,
+          days: sev === 'grave' ? 10 + Math.floor(rng() * 6) : 5 + Math.floor(rng() * 4),
+          damage: sev === 'grave' ? 22 : 13
+        });
+      }
+    }
+    // Sobrecarga de hombro / antebrazo por bloqueo ilegal de cuerda (Rope Lock)
+    if (ropeLocks >= 1 && rng() < clamp(0.32 + ropeLocks * 0.22, 0.32, 0.80)) {
+      injuries.push({
+        zone: 'shoulder',
+        name: 'Sobrecarga de hombro / plexo por bloqueo de cuerda',
+        severity: ropeLocks >= 2 ? 'moderada' : 'leve',
+        days: ropeLocks >= 2 ? 5 + Math.floor(rng() * 4) : 0,
+        damage: ropeLocks >= 2 ? 12 : 6
+      });
+    }
+
     const totalDmg = clamp(Math.round(4 + pullCount * 2.5 + injuries.reduce((a, b) => a + b.damage, 0)), 3, 45);
     const maxDays = injuries.reduce((m, i) => Math.max(m, i.days || 0), 0);
     return {
@@ -334,12 +377,18 @@
     let foulsA = 0, foulsB = 0, peakA = 0, peakB = 0, maxAdvA = 0, maxAdvB = 0;
     let falseStartsA = 0, falseStartsB = 0, ropeSlipsA = 0, ropeSlipsB = 0;
     let ropeWhips = 0, uprootsA = 0, uprootsB = 0;
-    let slipCdA = 0, slipCdB = 0;
+    let ropeLocksA = 0, ropeLocksB = 0, sittingFoulsA = 0, sittingFoulsB = 0;
+    let scramblesOkA = 0, scramblesOkB = 0, scramblesFailA = 0, scramblesFailB = 0;
+    let slipCdA = 0, slipCdB = 0, lockCdA = 0, lockCdB = 0, sitCdA = 0, sitCdB = 0;
+    let bodyAngleA = 44, bodyAngleB = 44, prevFA = 40, prevFB = 40;
+    let cadenceA = null, cadenceB = null;
+    const crampStA = { active: null, timer: 0, hadQuads: false, hadBack: false, list: [] };
+    const crampStB = { active: null, timer: 0, hadQuads: false, hadBack: false, list: [] };
     let whipTimer = 0, whipPhase = 0, lacticLogged = false;
     let sumTension = 0, tensionSamples = 0;
 
-    const stA = { balance: 100, posture: 'standing', tIn: 0, falls: 0, foulFlagged: false };
-    const stB = { balance: 100, posture: 'standing', tIn: 0, falls: 0, foulFlagged: false };
+    const stA = { balance: 100, posture: 'standing', tIn: 0, falls: 0, foulFlagged: false, scrambleFailed: false, scrambleTimer: 0, scrambleState: null };
+    const stB = { balance: 100, posture: 'standing', tIn: 0, falls: 0, foulFlagged: false, scrambleFailed: false, scrambleTimer: 0, scrambleState: null };
     const rutA = { anchorPos: 0, depth: 0, uprootedTimer: 0 };
     const rutB = { anchorPos: 0, depth: 0, uprootedTimer: 0 };
     const burnA = { grip: false, quads: false, back: false };
@@ -364,6 +413,9 @@
         freshnessA: Math.round(freshA), freshnessB: Math.round(freshB),
         rutDepthA: 0, rutDepthB: 0, uprootedA: false, uprootedB: false, groundRuts: snapRuts(),
         ropeWhip: false, whipPhase: 0, lacticZone: false, countdown15: null,
+        bodyAngleA: 46, bodyAngleB: 46, cadenceA: null, cadenceB: null,
+        ropeLockA: false, ropeLockB: false, sittingFoulA: false, sittingFoulB: false,
+        scrambleA: null, scrambleB: null, crampA: null, crampB: null,
         burnoutA: [], burnoutB: [], ropeSlipA: false, ropeSlipB: false,
         startPhase: phase,
         fatA: snapFat(fatA), fatB: snapFat(fatB),
@@ -409,6 +461,14 @@
       t = round2(t + dt);
       if (slipCdA > 0) slipCdA = Math.max(0, slipCdA - dt);
       if (slipCdB > 0) slipCdB = Math.max(0, slipCdB - dt);
+      if (lockCdA > 0) lockCdA = Math.max(0, lockCdA - dt);
+      if (lockCdB > 0) lockCdB = Math.max(0, lockCdB - dt);
+      if (sitCdA > 0) sitCdA = Math.max(0, sitCdA - dt);
+      if (sitCdB > 0) sitCdB = Math.max(0, sitCdB - dt);
+      if (stA.scrambleTimer > 0) { stA.scrambleTimer = Math.max(0, stA.scrambleTimer - dt); if (stA.scrambleTimer === 0) stA.scrambleState = null; }
+      if (stB.scrambleTimer > 0) { stB.scrambleTimer = Math.max(0, stB.scrambleTimer - dt); if (stB.scrambleTimer === 0) stB.scrambleState = null; }
+      if (crampStA.timer > 0) { crampStA.timer = Math.max(0, crampStA.timer - dt); if (crampStA.timer === 0) crampStA.active = null; }
+      if (crampStB.timer > 0) { crampStB.timer = Math.max(0, crampStB.timer - dt); if (crampStB.timer === 0) crampStB.active = null; }
       if (rutA.uprootedTimer > 0) rutA.uprootedTimer = Math.max(0, rutA.uprootedTimer - dt);
       if (rutB.uprootedTimer > 0) rutB.uprootedTimer = Math.max(0, rutB.uprootedTimer - dt);
       if (whipTimer > 0) { whipTimer = Math.max(0, whipTimer - dt); whipPhase++; }
@@ -426,6 +486,21 @@
         if (newTacA !== tacA && newTacA === 'surge') events.push({ t, type: 'surge', side: 0, text: '⚡ ' + profA.name + ' lanza tirón explosivo' });
         if (newTacB !== tacB && newTacB === 'surge') events.push({ t, type: 'surge', side: 1, text: '⚡ ' + profB.name + ' lanza tirón explosivo' });
         tacA = newTacA; tacB = newTacB;
+        // 3. Cadencia de pasos atrás vs tirones bruscos (Step-Back Cadence) cuando lleva iniciativa
+        const pickCadence = (myAdv, myFat, myTac, myPosture) => {
+          if (myPosture !== 'standing' || myAdv < 0.45) return null;
+          const legBack = (myFat.quads + myFat.back) / 2;
+          if (weather.id === 'mud' || weather.id === 'rain' || surf.id === 'sand') {
+            return (myTac === 'surge' && legBack > 68 && rng() < 0.35) ? 'jerk' : 'steps';
+          }
+          if (myTac === 'surge' || (legBack > 58 && rng() < 0.55)) return 'jerk';
+          return 'steps';
+        };
+        const nextCadA = pickCadence(-pos, fatA, tacA, stA.posture);
+        const nextCadB = pickCadence(pos, fatB, tacB, stB.posture);
+        if (nextCadA && nextCadA !== cadenceA) events.push({ t, type: 'cadence', side: 0, cadence: nextCadA, text: CADENCES[nextCadA].icon + ' ' + profA.name + ' pasa a ' + CADENCES[nextCadA].name });
+        if (nextCadB && nextCadB !== cadenceB) events.push({ t, type: 'cadence', side: 1, cadence: nextCadB, text: CADENCES[nextCadB].icon + ' ' + profB.name + ' pasa a ' + CADENCES[nextCadB].name });
+        cadenceA = nextCadA; cadenceB = nextCadB;
       }
 
       const evts = [];
@@ -442,7 +517,9 @@
         if (surf.deformable <= 0) return 1.0;
         if (rut.uprootedTimer > 0) return 0.85; // -15 % de fricción durante 1,2 s al ser arrancado
         const dist = Math.abs(myPos - rut.anchorPos);
-        if (dist > 0.35) {
+        const oppCad = side === 0 ? cadenceB : cadenceA;
+        const uprootDist = oppCad === 'jerk' ? 0.26 : 0.35;
+        if (dist > uprootDist) {
           if (rut.depth >= 22) {
             rut.uprootedTimer = 1.2;
             rut.depth = 0;
@@ -472,10 +549,29 @@
       const leanBonusB = clamp(pos / 4.0, -0.65, 0.85);
       const rBoostA = t <= 0.65 ? boostA : 0;
       const rBoostB = t <= 0.65 ? boostB : 0;
-      const rawA = computePullForce(anthA, surf.id, effMu, fatA, palmA.val, tacA, leanBonusA, dmgA, rBoostA, rutMuA, rng) * (1 + sideBias);
-      const rawB = computePullForce(anthB, surf.id, effMu, fatB, palmB.val, tacB, leanBonusB, dmgB, rBoostB, rutMuB, rng) * (1 - sideBias);
+      // 1. Ángulo real de inclinación corporal (48° erguido -> 18° tumbado al límite)
+      const calcBodyAngle = (st, tac, myStyle, prevF, oppDrop, myFat) => {
+        if (st.posture === 'fallen') return 15;
+        if (st.posture === 'stumbling') return round1(clamp(23 + (st.balance - 20) * 0.14, 19, 29));
+        let ang = (tac === 'anchor' ? 27 : (tac === 'grind' ? 34 : 40)) - (myStyle === 'low_anchor' ? 3.5 : (myStyle === 'high_back' ? -2.0 : 0));
+        if (weather.id === 'mud') ang -= 2.2;
+        else if (weather.id === 'rain') ang -= 1.2;
+        if (oppDrop > 18) ang -= clamp((oppDrop - 16) * 0.22, 0, 5.5); // Si el rival suelta tensión de golpe, te caes hacia atrás
+        if (myFat.quads < 32) ang -= 1.8;
+        const minSafe = (weather.id === 'dry' && oppDrop <= 22) ? 21 : 18;
+        return round1(clamp(ang + (rng() - 0.5) * 2.2, minSafe, 48));
+      };
+      const crampMulA = crampStA.active ? (crampStA.active === 'quads' ? 0.66 : 0.68) : 1.0;
+      const crampMulB = crampStB.active ? (crampStB.active === 'quads' ? 0.66 : 0.68) : 1.0;
+      const rawA = computePullForce(anthA, surf.id, effMu, fatA, palmA.val, tacA, leanBonusA, dmgA, rBoostA, rutMuA, bodyAngleA, cadenceA, crampMulA, rng) * (1 + sideBias);
+      const rawB = computePullForce(anthB, surf.id, effMu, fatB, palmB.val, tacB, leanBonusB, dmgB, rBoostB, rutMuB, bodyAngleB, cadenceB, crampMulB, rng) * (1 - sideBias);
       const fA = rawA * postureMul(stA.posture);
       const fB = rawB * postureMul(stB.posture);
+      const dropB = Math.max(0, prevFB - fB);
+      const dropA = Math.max(0, prevFA - fA);
+      bodyAngleA = calcBodyAngle(stA, tacA, styleA, fA, dropB, fatA);
+      bodyAngleB = calcBodyAngle(stB, tacB, styleB, fB, dropA, fatB);
+      prevFA = fA; prevFB = fB;
       if (fA > peakA) peakA = fA;
       if (fB > peakB) peakB = fB;
       sumTension += (fA + fB);
@@ -542,12 +638,14 @@
       const styleBackB = styleB === 'high_back' ? 1.16 : 1.0;
 
       fatA.grip = clamp(fatA.grip - (1.05 * loadA * tacObjA.drainMul * surf.gripDrain * lacticMul) * dt, 5, 100);
-      fatA.quads = clamp(fatA.quads - (1.22 * loadA * tacObjA.drainMul * surf.quadDrain * styleQuadA * lacticMul) * dt, 5, 100);
-      fatA.back = clamp(fatA.back - (0.95 * loadA * tacObjA.drainMul * styleBackA * lacticMul) * dt, 5, 100);
+      const cadDrainA = cadenceA && CADENCES[cadenceA] ? CADENCES[cadenceA].drainMul : 1.0;
+      const cadDrainB = cadenceB && CADENCES[cadenceB] ? CADENCES[cadenceB].drainMul : 1.0;
+      fatA.quads = clamp(fatA.quads - (1.22 * loadA * tacObjA.drainMul * surf.quadDrain * styleQuadA * cadDrainA * lacticMul) * dt, 5, 100);
+      fatA.back = clamp(fatA.back - (0.95 * loadA * tacObjA.drainMul * styleBackA * cadDrainA * lacticMul) * dt, 5, 100);
 
       fatB.grip = clamp(fatB.grip - (1.05 * loadB * tacObjB.drainMul * surf.gripDrain * lacticMul) * dt, 5, 100);
-      fatB.quads = clamp(fatB.quads - (1.22 * loadB * tacObjB.drainMul * surf.quadDrain * styleQuadB * lacticMul) * dt, 5, 100);
-      fatB.back = clamp(fatB.back - (0.95 * loadB * tacObjB.drainMul * styleBackB * lacticMul) * dt, 5, 100);
+      fatB.quads = clamp(fatB.quads - (1.22 * loadB * tacObjB.drainMul * surf.quadDrain * styleQuadB * cadDrainB * lacticMul) * dt, 5, 100);
+      fatB.back = clamp(fatB.back - (0.95 * loadB * tacObjB.drainMul * styleBackB * cadDrainB * lacticMul) * dt, 5, 100);
 
       // 4. Colapso muscular (Burnout < 20 %) -> fuerza cambio de táctica en vivo
       const checkBurnout = (side, myFat, myBurn, mySt, name) => {
@@ -566,6 +664,30 @@
       checkBurnout(0, fatA, burnA, stA, profA.name);
       checkBurnout(1, fatB, burnB, stB, profB.name);
 
+      // 5. Calambre o tirón agudo en mitad de la tirada (In-Match Muscle Cramp)
+      const checkCramp = (side, myFat, myFresh, myCramp, mySt, name) => {
+        if (myCramp.active) return;
+        const highStress = lacticZone || myFresh < 72 || myFat.quads < 30 || myFat.back < 30;
+        if (!highStress) return;
+        const baseP = (lacticZone ? 0.0016 : 0.0012) + (myFresh < 72 ? (72 - myFresh) * 0.00018 : 0);
+        if (!myCramp.hadQuads && myFat.quads < 28 && rng() < clamp(baseP + (28 - myFat.quads) * 0.00025, 0.0012, 0.012)) {
+          myCramp.hadQuads = true; myCramp.active = 'quads'; myCramp.timer = 2.75;
+          mySt.balance = clamp(mySt.balance - 18, 8, 100);
+          myCramp.list.push({ zone: 'quad', severe: myFat.quads < 18 || lacticZone });
+          const msg = '⚡ ¡CALAMBRE EN CUÁDRICEPS! ' + name + ' pierde tracción bruscamente';
+          events.push({ t, type: 'cramp', side, muscle: 'quads', text: msg });
+          evts.push(msg);
+        } else if (!myCramp.hadBack && myFat.back < 28 && rng() < clamp(baseP + (28 - myFat.back) * 0.00025, 0.0012, 0.012)) {
+          myCramp.hadBack = true; myCramp.active = 'back'; myCramp.timer = 2.75;
+          myCramp.list.push({ zone: 'lumbar', severe: myFat.back < 18 || lacticZone });
+          const msg = '⚡ ¡TIRÓN EN ESPALDA BAJA! ' + name + ' cede terreno por dolor lumbar';
+          events.push({ t, type: 'cramp', side, muscle: 'back', text: msg });
+          evts.push(msg);
+        }
+      };
+      checkCramp(0, fatA, freshA, crampStA, stA, profA.name);
+      checkCramp(1, fatB, freshB, crampStB, stB, profB.name);
+
       // 5. Estabilidad y caídas al suelo (standing -> stumbling -> fallen)
       const updateStability = (st, side, oppF, myF, dragSpeed, myFat, myProf, myAnth, myStyle) => {
         st.tIn = round2(st.tIn + dt);
@@ -573,8 +695,10 @@
         const thr = fallThresholdFor(myProf, myAnth, effMu, weather, myStyle);
         const mudBoost = weather.fallMul || 1.0;
         let drain = 0;
-        if (dragSpeed > 0.25) drain += dragSpeed * 21 * surf.slipPenalty * mudBoost;
-        if (fDiff > thr) drain += (fDiff - thr) * 0.65 * surf.slipPenalty * mudBoost;
+        const myCad = side === 0 ? cadenceA : cadenceB;
+        const cadSlip = myCad && CADENCES[myCad] ? CADENCES[myCad].slipMul : 1.0;
+        if (dragSpeed > 0.25) drain += dragSpeed * 21 * surf.slipPenalty * mudBoost * cadSlip;
+        if (fDiff > thr) drain += (fDiff - thr) * 0.65 * surf.slipPenalty * mudBoost * cadSlip;
         if (myFat.quads < 35) drain += (35 - myFat.quads) * 0.36;
         if (myProf.bodyFat > 26) drain += (myProf.bodyFat - 26) * 0.14;
 
@@ -590,14 +714,35 @@
           events.push({ t, type: 'stumble', side, text: msg });
           evts.push(msg);
         } else if (prev === 'stumbling' && st.balance < 20) {
-          st.posture = 'fallen'; st.tIn = 0; st.falls++; st.foulFlagged = false;
+          st.posture = 'fallen'; st.tIn = 0; st.falls++; st.foulFlagged = false; st.scrambleFailed = false;
           const msg = '💥 ¡' + myProf.name + ' CAE AL SUELO y es arrastrado!';
           events.push({ t, type: 'fall', side, text: msg });
           evts.push(msg);
           if (fA + fB >= (weather.id === 'dry' ? 132 : 115)) whipTriggeredSide = side === 0 ? 1 : 0;
-        } else if (prev === 'fallen' && st.tIn >= 1.5 && st.balance > 34) {
-          st.posture = 'stumbling'; st.tIn = 0;
-          evts.push('🔄 ' + myProf.name + ' intenta reincorporarse');
+        } else if (prev === 'fallen' && st.tIn >= 0.75 && !st.scrambleFailed) {
+          // 4. Reincorporación tras caída (Scramble Recovery) si está lejos de derrota (< 2,6 m) y conserva piernas/espalda
+          const myDisadv = side === 0 ? pos : -pos;
+          if (myDisadv < 2.6 && myFat.quads >= 26 && myFat.back >= 26) {
+            const scProb = clamp(0.42 + ((myFat.quads + myFat.back - 70) * 0.004) + (myProf.exp * 0.025) - (weather.id === 'mud' ? 0.30 : (weather.id === 'rain' ? 0.14 : 0)), 0.12, 0.78);
+            const groundYield = round2(0.22 + rng() * 0.23);
+            pos = clamp(pos + (side === 0 ? groundYield : -groundYield), -WIN_DIST, WIN_DIST);
+            myFat.quads = clamp(myFat.quads - 5.5, 5, 100);
+            myFat.back = clamp(myFat.back - 4.5, 5, 100);
+            if (rng() < scProb) {
+              st.posture = 'stumbling'; st.tIn = 0; st.balance = 48;
+              st.scrambleState = 'ok'; st.scrambleTimer = 1.5;
+              if (side === 0) scramblesOkA++; else scramblesOkB++;
+              const msg = '🔄 ¡REINCORPORACIÓN! ' + myProf.name + ' se levanta sobre la marcha (cede ' + groundYield.toFixed(2).replace('.', ',') + ' m)';
+              events.push({ t, type: 'scramble', side, ok: true, text: msg });
+              evts.push(msg);
+            } else {
+              st.scrambleFailed = true; st.scrambleState = 'fail'; st.scrambleTimer = 1.2;
+              if (side === 0) scramblesFailA++; else scramblesFailB++;
+              const msg = '❌ Reincorporación fallida de ' + myProf.name + ' · queda arrastrado';
+              events.push({ t, type: 'scramble', side, ok: false, text: msg });
+              evts.push(msg);
+            }
+          }
         } else if (prev === 'stumbling' && st.balance > 64) {
           st.posture = 'standing'; st.tIn = 0;
         }
@@ -620,8 +765,59 @@
       updateStability(stA, 0, fB, fA, Math.max(0, vel), fatA, profA, anthA, styleA);
       if (winner === null) updateStability(stB, 1, fA, fB, Math.max(0, -vel), fatB, profB, anthB, styleB);
 
-      const leanA = stA.posture === 'fallen' ? -64 : (stA.posture === 'stumbling' ? -38 : clamp(-12 - (fA / 14) - (tacA === 'anchor' ? 10 : tacA === 'surge' ? 5 : 7), -34, -8));
-      const leanB = stB.posture === 'fallen' ? 64 : (stB.posture === 'stumbling' ? 38 : clamp(12 + (fB / 14) + (tacB === 'anchor' ? 10 : tacB === 'surge' ? 5 : 7), 8, 34));
+      const leanA = stA.posture === 'fallen' ? -64 : (stA.posture === 'stumbling' ? -38 : round1(-clamp(60 - bodyAngleA, 10, 42)));
+      const leanB = stB.posture === 'fallen' ? 64 : (stB.posture === 'stumbling' ? 38 : round1(clamp(60 - bodyAngleB, 10, 42)));
+
+      // Falta TWIF por inclinación extrema (< 20° = Sitting Foul por glúteo/rodilla al suelo)
+      let sittingFoulA = false, sittingFoulB = false;
+      const checkLeanSitting = (side, ang, st, name) => {
+        if (winner !== null || st.posture === 'fallen') return false;
+        const cd = side === 0 ? sitCdA : sitCdB;
+        if (cd > 0 || ang >= 20) return false;
+        const risk = clamp((20 - ang) * 0.22 + (weather.id === 'mud' ? 0.22 : (weather.id === 'rain' ? 0.12 : 0.04)), 0.08, 0.58);
+        if (rng() < risk) {
+          if (side === 0) { foulsA++; sittingFoulsA++; sitCdA = 4.5; } else { foulsB++; sittingFoulsB++; sitCdB = 4.5; }
+          const fc = side === 0 ? foulsA : foulsB;
+          st.balance = clamp(st.balance - 16, 10, 100);
+          const msg = '🟨 Aviso ' + fc + '/3 a ' + name + ': Sitting por inclinación extrema (' + Math.round(ang) + '° < 20°)';
+          events.push({ t, type: 'sitting_foul', side, angle: ang, text: msg });
+          evts.push(msg);
+          if (fc >= 3) {
+            winner = side === 0 ? 1 : 0; dqBy = side; method = 'Descalificación (3 avisos TWIF · Sitting)';
+            review = { type: 'dq_foul', reason: 'Revisión de 3.er aviso TWIF: Sentarse (' + Math.round(ang) + '°)', outcome: 'Confirmado: contacto con el suelo · DQ' };
+          }
+          return true;
+        }
+        return false;
+      };
+      sittingFoulA = checkLeanSitting(0, bodyAngleA, stA, profA.name);
+      sittingFoulB = checkLeanSitting(1, bodyAngleB, stB, profB.name);
+
+      // 2. Falta oficial TWIF de «Bloqueo de cuerda» (Rope Lock) cuando el agarre/palma está al límite en Anclaje
+      let ropeLockA = false, ropeLockB = false;
+      const checkRopeLock = (side, myFat, myPalm, myTac, oppF, myF, name) => {
+        if (winner !== null) return false;
+        const cd = side === 0 ? lockCdA : lockCdB;
+        if (cd > 0) return false;
+        const gripStress = myFat.grip < 28 || myPalm.val >= 46;
+        if (!gripStress || (myTac !== 'anchor' && oppF <= myF * 1.08)) return false;
+        const lockProb = clamp(((28 - Math.min(28, myFat.grip)) * 0.00018) + (Math.max(0, myPalm.val - 45) * 0.00010), 0.0008, 0.0045);
+        if (rng() < lockProb) {
+          if (side === 0) { foulsA++; ropeLocksA++; lockCdA = 15.0; } else { foulsB++; ropeLocksB++; lockCdB = 15.0; }
+          const fc = side === 0 ? foulsA : foulsB;
+          const msg = '🟨 Aviso ' + fc + '/3 a ' + name + ': 🪢 Bloqueo de cuerda (Rope Lock)';
+          events.push({ t, type: 'rope_lock', side, text: msg });
+          evts.push(msg);
+          if (fc >= 3) {
+            winner = side === 0 ? 1 : 0; dqBy = side; method = 'Descalificación (Bloqueo ilegal de cuerda · TWIF)';
+            review = { type: 'rope_lock', reason: 'Revisión arbitral: 🪢 Bloqueo de cuerda contra brazo/axila (3.er aviso)', outcome: 'Confirmado: bloqueo ilegal TWIF · DQ' };
+          }
+          return true;
+        }
+        return false;
+      };
+      ropeLockA = checkRopeLock(0, fatA, palmA, tacA, fB, fA, profA.name);
+      ropeLockB = checkRopeLock(1, fatB, palmB, tacB, fA, fB, profB.name);
 
       // 6. Tensión elástica y efecto látigo de la cuerda (Rope Whip)
       if (whipTriggeredSide !== null && whipTimer <= 0 && winner === null) {
@@ -647,8 +843,8 @@
 
       // Otras faltas TWIF
       if (winner === null) {
-        const foulProbA = (stA.posture === 'stumbling' ? 0.012 : 0.0022) * (fatA.quads < 32 ? 2.1 : 1) * surf.slipPenalty * (styleA === 'low_anchor' ? 1.18 : 1);
-        const foulProbB = (stB.posture === 'stumbling' ? 0.012 : 0.0022) * (fatB.quads < 32 ? 2.1 : 1) * surf.slipPenalty * (styleB === 'low_anchor' ? 1.18 : 1);
+        const foulProbA = (stA.posture === 'stumbling' ? 0.009 : 0.0012) * (fatA.quads < 32 ? 1.6 : 1) * surf.slipPenalty * (styleA === 'low_anchor' ? 1.15 : 1);
+        const foulProbB = (stB.posture === 'stumbling' ? 0.009 : 0.0012) * (fatB.quads < 32 ? 1.6 : 1) * surf.slipPenalty * (styleB === 'low_anchor' ? 1.15 : 1);
         if (rng() < foulProbA) {
           foulsA++;
           const ft = FOUL_TYPES[Math.floor(rng() * FOUL_TYPES.length)];
@@ -693,6 +889,10 @@
         groundRuts: snapRuts(),
         ropeWhip: whipTimer > 0, whipPhase,
         lacticZone, countdown15,
+        bodyAngleA: Math.round(bodyAngleA), bodyAngleB: Math.round(bodyAngleB),
+        cadenceA, cadenceB, ropeLockA, ropeLockB, sittingFoulA, sittingFoulB,
+        scrambleA: stA.scrambleState, scrambleB: stB.scrambleState,
+        crampA: crampStA.active, crampB: crampStB.active,
         burnoutA: listBurn(burnA), burnoutB: listBurn(burnB),
         ropeSlipA, ropeSlipB, startPhase: null,
         fatA: snapFat(fatA), fatB: snapFat(fatB),
@@ -728,7 +928,9 @@
       peakA: round1(peakA), peakB: round1(peakB), avgTension,
       foulsA, foulsB, fallsA: stA.falls, fallsB: stB.falls,
       falseStartsA, falseStartsB, ropeSlipsA, ropeSlipsB, ropeWhips,
-      uprootsA, uprootsB,
+      uprootsA, uprootsB, ropeLocksA, ropeLocksB, sittingFoulsA, sittingFoulsB,
+      scramblesOkA, scramblesOkB, scramblesFailA, scramblesFailB,
+      crampsA: crampStA.list, crampsB: crampStB.list,
       palmWearA: Math.round(palmA.val), palmWearB: Math.round(palmB.val),
       freshnessA: Math.round(freshA), freshnessB: Math.round(freshB),
       pullTag, lacticReached: lacticLogged, timeLimitReached: timeLimit90 && t >= 90,
@@ -757,6 +959,8 @@
     let scoreA = 0, scoreB = 0, pullNum = 0;
     let peakA = 0, peakB = 0, totalDur = 0, totalFouls = 0, anyComeback = false, anyDQ = false;
     let fallsA = 0, fallsB = 0, ropeSlips = 0, falseStarts = 0, ropeWhips = 0;
+    let ropeLocksA = 0, ropeLocksB = 0, scramblesOk = 0;
+    const matchCrampsA = [], matchCrampsB = [];
 
     while (scoreA < targetWins && scoreB < targetWins) {
       pullNum++;
@@ -802,6 +1006,10 @@
       ropeSlips += pr.ropeSlipsA + pr.ropeSlipsB;
       falseStarts += pr.falseStartsA + pr.falseStartsB;
       ropeWhips += pr.ropeWhips;
+      ropeLocksA += pr.ropeLocksA; ropeLocksB += pr.ropeLocksB;
+      scramblesOk += pr.scramblesOkA + pr.scramblesOkB;
+      if (pr.crampsA && pr.crampsA.length) matchCrampsA.push(...pr.crampsA);
+      if (pr.crampsB && pr.crampsB.length) matchCrampsB.push(...pr.crampsB);
     }
 
     const winner = scoreA >= scoreB ? 0 : 1;
@@ -809,8 +1017,8 @@
     const loserName = winner === 0 ? profB.name : profA.name;
     const lastPull = pulls[pulls.length - 1];
     const fastestPull = pulls.reduce((best, p) => (!best || p.durationSec < best.durationSec ? p : best), null);
-    const medA = assessMedical(profA, anthA, peakA, fatA, pulls.length, rng, fallsA, palmA.val);
-    const medB = assessMedical(profB, anthB, peakB, fatB, pulls.length, rng, fallsB, palmB.val);
+    const medA = assessMedical(profA, anthA, peakA, fatA, pulls.length, rng, fallsA, palmA.val, matchCrampsA, ropeLocksA);
+    const medB = assessMedical(profB, anthB, peakB, fatB, pulls.length, rng, fallsB, palmB.val, matchCrampsB, ropeLocksB);
     const sweep = (scoreA === targetWins && scoreB === 0) || (scoreB === targetWins && scoreA === 0);
 
     return {
@@ -828,7 +1036,7 @@
         fastestPullSec: fastestPull ? fastestPull.durationSec : round1(totalDur),
         peakA: round1(peakA), peakB: round1(peakB), totalFouls,
         comeback: anyComeback || (pulls.length >= 3 && pulls[0].winner !== winner),
-        anyDQ, fallsA, fallsB, ropeSlips, falseStarts, ropeWhips,
+        anyDQ, fallsA, fallsB, ropeSlips, falseStarts, ropeWhips, ropeLocks: ropeLocksA + ropeLocksB, scramblesOk, cramps: matchCrampsA.length + matchCrampsB.length,
         palmWearA: Math.round(palmA.val), palmWearB: Math.round(palmB.val),
         freshnessA: Math.round(freshA), freshnessB: Math.round(freshB),
         styleA: anthA.style, styleB: anthB.style,
@@ -861,7 +1069,7 @@
   }
 
   return {
-    LIMITS, WEIGHT_CLASSES, SURFACES, WEATHERS, STYLES, TACTICS, FOUL_TYPES, WIN_DIST,
+    LIMITS, WEIGHT_CLASSES, SURFACES, WEATHERS, STYLES, TACTICS, CADENCES, FOUL_TYPES, WIN_DIST,
     isProtectedName, weightClassOf, normalize, assignStyle, anthro, simulateMatch, simulateLab
   };
 });
