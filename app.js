@@ -172,6 +172,7 @@
     const hasTwo = state.profiles.length >= 2;
     $('#combat-empty').classList.toggle('hidden', hasTwo);
     $('#combat-stage').classList.toggle('hidden', !hasTwo);
+    renderTeamLineupUI();
     if (hasTwo && !state.activeMatch) renderIdleArena();
   }
 
@@ -192,15 +193,16 @@
     if ($('#bar-b-palm')) { $('#bar-b-palm').style.width = pB + '%'; $('#val-b-palm').textContent = pB + '%'; }
     const bLbl = { grip: 'AGARRE', quads: 'CUÁDRICEPS', back: 'LUMBAR' };
     const m = meta || {};
-    const fmtTacMeta = (ang, cad) => {
+    const fmtTacMeta = (ang, cad, sync) => {
       const a = Math.round(ang != null ? ang : 44);
       const aCls = a < 21 ? 'crit' : (a < 26 ? 'low' : '');
       const cadHtml = cad === 'steps' ? '<span class="cad-pill steps">👣 Pasos coordinados</span>'
         : (cad === 'jerk' ? '<span class="cad-pill jerk">💥 Tirones agresivos</span>' : '');
-      return '<span class="lean-pill ' + aCls + '">📐 Inclinación: ' + a + '°</span>' + cadHtml;
+      const sHtml = sync != null ? ('<span class="sync-pill ' + (sync < 60 ? 'low' : '') + '">🤝 Sincronización: ' + Math.round(sync) + '%</span>') : '';
+      return sHtml + '<span class="lean-pill ' + aCls + '">📐 Inclinación: ' + a + '°</span>' + cadHtml;
     };
-    if ($('#tac-meta-a')) $('#tac-meta-a').innerHTML = fmtTacMeta(m.bodyAngleA, m.cadenceA);
-    if ($('#tac-meta-b')) $('#tac-meta-b').innerHTML = fmtTacMeta(m.bodyAngleB, m.cadenceB);
+    if ($('#tac-meta-a')) $('#tac-meta-a').innerHTML = fmtTacMeta(m.bodyAngleA, m.cadenceA, m.syncA);
+    if ($('#tac-meta-b')) $('#tac-meta-b').innerHTML = fmtTacMeta(m.bodyAngleB, m.cadenceB, m.syncB);
     const fmtAlerts = (burn, cramp, scr) => {
       let out = (burn || []).map((k) => '<span class="burn-pill">⚠️ COLAPSO ' + bLbl[k] + '</span>').join('');
       if (cramp) out += '<span class="cramp-pill">⚡ ' + (cramp === 'quads' ? 'CALAMBRE CUÁDRICEPS' : 'TIRÓN ESPALDA BAJA') + '</span>';
@@ -238,7 +240,202 @@
     }).join('');
   }
 
+  function getCombatTeamSize() {
+    const mode = ($('#sel-mode') && $('#sel-mode').value) || '1v1';
+    return (ENG.TEAM_FORMATS[mode] && ENG.TEAM_FORMATS[mode].size) || 1;
+  }
+
+  async function fillSpareProfilesTo(targetCount) {
+    const need = Math.max(0, targetCount - state.profiles.length);
+    if (need <= 0) return 0;
+    const spares = ENG.generateSpareProfiles(need, state.profiles.map((p) => p.name));
+    spares.forEach((p) => { CAR.ensureCareer(p); state.profiles.push(p); });
+    sortProfiles();
+    await saveProfilesAll();
+    return spares.length;
+  }
+
+  function ensureTeamLineup(forceAuto) {
+    if (!Array.isArray(state.teamIdsA)) state.teamIdsA = [];
+    if (!Array.isArray(state.teamIdsB)) state.teamIdsB = [];
+    const size = getCombatTeamSize();
+    if (size <= 1) return;
+    const validIds = new Set(state.profiles.map((p) => p.id));
+    const curValid = !forceAuto && state.teamIdsA.length === size && state.teamIdsB.length === size &&
+      state.teamIdsA.every((id) => validIds.has(id)) && state.teamIdsB.every((id) => validIds.has(id));
+    if (!curValid) {
+      const bal = ENG.autoBalanceTeams(state.profiles, size, [
+        ($('#team-name-a') && $('#team-name-a').value) || 'Equipo Rojo',
+        ($('#team-name-b') && $('#team-name-b').value) || 'Equipo Azul'
+      ]);
+      state.teamIdsA = bal.teamA.members.map((p) => p.id);
+      state.teamIdsB = bal.teamB.members.map((p) => p.id);
+    }
+  }
+
+  function getSelectedTeams() {
+    const size = getCombatTeamSize();
+    const mA = state.teamIdsA.slice(0, size).map((id) => findProfileById(id)).filter(Boolean);
+    const mB = state.teamIdsB.slice(0, size).map((id) => findProfileById(id)).filter(Boolean);
+    const nameA = (($('#team-name-a') && $('#team-name-a').value) || 'Equipo Rojo').trim() || 'Equipo Rojo';
+    const nameB = (($('#team-name-b') && $('#team-name-b').value) || 'Equipo Azul').trim() || 'Equipo Azul';
+    return {
+      size,
+      ready: mA.length === size && mB.length === size,
+      teamA: { id: 'team-red', name: nameA, members: mA },
+      teamB: { id: 'team-blue', name: nameB, members: mB }
+    };
+  }
+
+  function renderTeamLineupUI() {
+    const size = getCombatTeamSize();
+    const isTeam = size > 1;
+    if ($('#ctl-1v1')) $('#ctl-1v1').classList.toggle('hidden', isTeam);
+    if ($('#team-lineup-panel')) $('#team-lineup-panel').classList.toggle('hidden', !isTeam);
+    if (!isTeam) return;
+
+    ensureTeamLineup(false);
+    const needTotal = size * 2;
+    const missing = Math.max(0, needTotal - state.profiles.length);
+    const optsHtml = state.profiles.map((p) => '<option value="' + esc(p.id) + '">' + (p.protected ? '🔒 ' : '') + esc(p.name) + ' (' + p.weight + ' kg)</option>').join('');
+
+    const renderSlots = (containerId, ids, side) => {
+      const el = $(containerId); if (!el) return;
+      let html = '';
+      for (let i = 0; i < size; i++) {
+        const isAnchor = i === size - 1;
+        const curId = ids[i] || '';
+        html += '<div class="team-slot-row' + (isAnchor ? ' anchor' : '') + '">' +
+          '<span class="slot-lbl">' + (isAnchor ? '⚓ ANCLA' : ('Tirador #' + (i + 1))) + '</span>' +
+          '<select data-team-slot="' + side + '-' + i + '">' + (optsHtml || '<option value="">Sin competidores</option>') + '</select>' +
+          '</div>';
+      }
+      el.innerHTML = html;
+      for (let i = 0; i < size; i++) {
+        const sel = el.querySelector('select[data-team-slot="' + side + '-' + i + '"]');
+        if (sel && ids[i]) sel.value = ids[i];
+        if (sel) sel.onchange = () => {
+          if (side === 'a') state.teamIdsA[i] = sel.value; else state.teamIdsB[i] = sel.value;
+          updateTeamWeightsHeader();
+          if (!state.activeMatch || state.activeMatch.committed) { state.activeMatch = null; renderIdleArena(); }
+        };
+      }
+    };
+    renderSlots('#team-slots-a', state.teamIdsA, 'a');
+    renderSlots('#team-slots-b', state.teamIdsB, 'b');
+
+    if ($('#btn-team-fill')) $('#btn-team-fill').classList.toggle('hidden', missing === 0);
+    updateTeamWeightsHeader(missing);
+  }
+
+  function updateTeamWeightsHeader(missingOverride) {
+    const { size, teamA, teamB } = getSelectedTeams();
+    const missing = missingOverride != null ? missingOverride : Math.max(0, size * 2 - state.profiles.length);
+    const sA = ENG.summarizeTeam(teamA, $('#sel-surface').value || 'grass');
+    const sB = ENG.summarizeTeam(teamB, $('#sel-surface').value || 'grass');
+    if ($('#team-weight-a')) $('#team-weight-a').textContent = Math.round(sA.totalWeight) + ' kg · ' + sA.weightClass.name;
+    if ($('#team-weight-b')) $('#team-weight-b').textContent = Math.round(sB.totalWeight) + ' kg · ' + sB.weightClass.name;
+    const diff = Math.round(Math.abs(sA.totalWeight - sB.totalWeight));
+    if ($('#team-lineup-status')) {
+      $('#team-lineup-status').textContent = missing > 0
+        ? ('⚠️ Faltan ' + missing + ' competidores para completar ' + size + 'v' + size + ' (pulsa «Completar huecos de prueba»).')
+        : ('Diferencia de peso: ' + diff + ' kg · Anclas: ⚓ ' + (sA.anchor ? sA.anchor.name : '—') + ' vs ⚓ ' + (sB.anchor ? sB.anchor.name : '—'));
+    }
+  }
+
+  function startTeamMatchLive(teamAObj, teamBObj, opts) {
+    stopActiveTimer();
+    const o = Object.assign({
+      bestOf: Number($('#sel-bestof').value) || 3,
+      surface: $('#sel-surface').value || 'grass',
+      weather: $('#sel-weather').value || 'dry',
+      switchSides: $('#chk-switch-sides').checked,
+      timeLimit90: !!($('#chk-timelimit-90') && $('#chk-timelimit-90').checked),
+      tourneyMatchId: null
+    }, opts || {});
+
+    const res = ENG.simulateTeamMatch(teamAObj, teamBObj, o);
+    const flatSteps = [];
+    let curScoreA = 0, curScoreB = 0;
+    res.pulls.forEach((pl, pIdx) => {
+      pl.steps.forEach((st, sIdx) => {
+        const isLastStep = sIdx === pl.steps.length - 1;
+        if (isLastStep && pl.review) {
+          flatSteps.push({
+            pullIdx: pIdx, pullNum: pl.pullNum, switchedSide: pl.switchedSide,
+            step: st, isFirst: false, isLast: false, isReview: true, review: pl.review,
+            pullWinner: null, pullMethod: null, scoreA: curScoreA, scoreB: curScoreB
+          });
+        }
+        const scA = isLastStep && pl.winner === 0 ? curScoreA + 1 : curScoreA;
+        const scB = isLastStep && pl.winner === 1 ? curScoreB + 1 : curScoreB;
+        flatSteps.push({
+          pullIdx: pIdx, pullNum: pl.pullNum, switchedSide: pl.switchedSide,
+          step: st, isFirst: sIdx === 0, isLast: isLastStep, isReview: false, review: isLastStep ? pl.review : null,
+          pullWinner: isLastStep ? pl.winner : null, pullMethod: isLastStep ? pl.method : null,
+          pullTag: isLastStep ? pl.pullTag : null, pullDur: isLastStep ? pl.durationSec : null,
+          scoreA: scA, scoreB: scB
+        });
+      });
+      if (pl.winner === 0) curScoreA++; else curScoreB++;
+    });
+
+    const pA = { name: res.teamA.name, weight: res.teamA.totalWeight };
+    const pB = { name: res.teamB.name, weight: res.teamB.totalWeight };
+    state.activeMatch = {
+      res, teamMode: true, profA: pA, profB: pB, opts: o, flatSteps, ptr: 0, history: [], completedPulls: [],
+      timer: null, playing: true, committed: false
+    };
+
+    $('#sb-name-a').textContent = '🔴 ' + res.teamA.name + ' (' + res.format + ')';
+    $('#sb-name-b').textContent = '🔵 ' + res.teamB.name + ' (' + res.format + ')';
+    $('#sb-meta-a').textContent = Math.round(res.teamA.totalWeight) + ' kg · ' + res.teamA.weightClass.name + ' · ⚓ ' + (res.teamA.anchor ? res.teamA.anchor.name : '');
+    $('#sb-meta-b').textContent = Math.round(res.teamB.totalWeight) + ' kg · ' + res.teamB.weightClass.name + ' · ⚓ ' + (res.teamB.anchor ? res.teamB.anchor.name : '');
+    renderStyleFreshness('#sb-style-a', { id: 'low_anchor', short: '👥 ' + res.format + ' · ⚓ Ancla', desc: 'Equipo oficial' }, 100);
+    renderStyleFreshness('#sb-style-b', { id: 'high_back', short: '👥 ' + res.format + ' · ⚓ Ancla', desc: 'Equipo oficial' }, 100);
+    renderSupermatchStrip([], o.bestOf, pA, pB);
+
+    $('#live-log').innerHTML = '';
+    $('#verdict-box').innerHTML = '<div class="muted">⏳ Duelo de equipos ' + esc(res.format) + ' en curso… Sin spoilers hasta concluir la simulación.</div>';
+    $('#btn-pause-match').disabled = false; $('#btn-pause-match').textContent = '⏸ Pausa';
+    $('#btn-skip-match').disabled = false;
+    $('#btn-replay-05').classList.add('hidden');
+    $('#btn-replay-025').classList.add('hidden');
+    $('#btn-replay-stop').classList.add('hidden');
+    $('#btn-back-tourney').classList.toggle('hidden', !o.tourneyMatchId);
+
+    AUDIO.playWhistle();
+    stepPlayback();
+    schedulePlayback();
+  }
+
   function renderIdleArena() {
+    const tSize = getCombatTeamSize();
+    if (tSize > 1) {
+      const { ready, teamA, teamB } = getSelectedTeams();
+      const sA = ENG.summarizeTeam(teamA, $('#sel-surface').value || 'grass');
+      const sB = ENG.summarizeTeam(teamB, $('#sel-surface').value || 'grass');
+      $('#sb-name-a').textContent = '🔴 ' + sA.name + ' (' + tSize + 'v' + tSize + ')';
+      $('#sb-name-b').textContent = '🔵 ' + sB.name + ' (' + tSize + 'v' + tSize + ')';
+      $('#sb-meta-a').textContent = Math.round(sA.totalWeight) + ' kg · ' + sA.weightClass.name + ' · ⚓ ' + (sA.anchor ? sA.anchor.name : '—');
+      $('#sb-meta-b').textContent = Math.round(sB.totalWeight) + ' kg · ' + sB.weightClass.name + ' · ⚓ ' + (sB.anchor ? sB.anchor.name : '—');
+      renderStyleFreshness('#sb-style-a', { id: 'low_anchor', short: '👥 ' + tSize + 'v' + tSize + ' · ⚓ Ancla', desc: 'Equipo' }, 100);
+      renderStyleFreshness('#sb-style-b', { id: 'high_back', short: '👥 ' + tSize + 'v' + tSize + ' · ⚓ Ancla', desc: 'Equipo' }, 100);
+      $('#sb-score-a').textContent = '0'; $('#sb-score-b').textContent = '0';
+      $('#sb-fouls-a').textContent = 'Faltas TWIF: 0/3'; $('#sb-fouls-b').textContent = 'Faltas TWIF: 0/3';
+      $('#sb-pull-info').textContent = ready ? ('Listo · ' + tSize + 'v' + tSize) : ('Faltan tiradores para ' + tSize + 'v' + tSize);
+      $('#sb-clock').textContent = '0,0 s';
+      const toSnap = (ms) => ms.map((p, idx) => ({ name: p.name, height: p.height, weight: p.weight, skin: p.skin, sex: p.sex, posture: 'standing', isAnchor: idx === ms.length - 1 }));
+      $('#arena-wrap').innerHTML = ARENA.renderArenaSVG({
+        teamMode: true, profA: { name: sA.name }, profB: { name: sB.name },
+        membersA: toSnap(sA.members), membersB: toSnap(sB.members),
+        teamWeightA: sA.totalWeight, teamWeightB: sB.totalWeight, syncA: 85, syncB: 85,
+        pos: 0, fA: 0, fB: 0, surface: $('#sel-surface').value, weather: $('#sel-weather').value
+      });
+      $('#telemetry-wrap').innerHTML = ARENA.renderTelemetrySVG([{ t: 0, pos: 0, fA: 0, fB: 0 }]);
+      updateFatigueBars({ grip: 100, quads: 100, back: 100 }, { grip: 100, quads: 100, back: 100 }, 0, 0, [], [], { syncA: 85, syncB: 85, bodyAngleA: 44, bodyAngleB: 44 });
+      return;
+    }
     const { pA, pB } = getSelectedPair();
     if (!pA || !pB) return;
     const surfId = $('#sel-surface').value || 'grass';
@@ -304,11 +501,21 @@
         ropeLockA: st.ropeLockA, ropeLockB: st.ropeLockB,
         scrambleA: st.scrambleA, scrambleB: st.scrambleB,
         crampA: st.crampA, crampB: st.crampB,
+        teamMode: !!am.teamMode,
+        membersA: st.membersA, membersB: st.membersB,
+        syncA: st.syncA, syncB: st.syncB,
+        teamWeightA: am.teamMode && am.res.teamA ? am.res.teamA.totalWeight : null,
+        teamWeightB: am.teamMode && am.res.teamB ? am.res.teamB.totalWeight : null,
         bodyAngleA: st.bodyAngleA, bodyAngleB: st.bodyAngleB,
         cadenceA: st.cadenceA, cadenceB: st.cadenceB,
         ropeLockA: st.ropeLockA, ropeLockB: st.ropeLockB,
         scrambleA: st.scrambleA, scrambleB: st.scrambleB,
         crampA: st.crampA, crampB: st.crampB,
+        teamMode: !!am.teamMode,
+        membersA: st.membersA, membersB: st.membersB,
+        syncA: st.syncA, syncB: st.syncB,
+        teamWeightA: am.teamMode && am.res.teamA ? am.res.teamA.totalWeight : null,
+        teamWeightB: am.teamMode && am.res.teamB ? am.res.teamB.totalWeight : null,
         surface: am.res.opts.surface, weather: am.res.opts.weather,
         winner: isEnd ? lastPull.winner : null, replaySpeed: speed
       });
@@ -439,6 +646,11 @@
         ropeLockA: st.ropeLockA, ropeLockB: st.ropeLockB,
         scrambleA: st.scrambleA, scrambleB: st.scrambleB,
         crampA: st.crampA, crampB: st.crampB,
+        teamMode: !!am.teamMode,
+        membersA: st.membersA, membersB: st.membersB,
+        syncA: st.syncA, syncB: st.syncB,
+        teamWeightA: am.teamMode && am.res.teamA ? am.res.teamA.totalWeight : null,
+        teamWeightB: am.teamMode && am.res.teamB ? am.res.teamB.totalWeight : null,
         surface: am.res.opts.surface, weather: am.res.opts.weather,
         winner: null, reviewActive: true, reviewReason: frame.review.reason
       });
@@ -475,6 +687,15 @@
       ropeSlipA: st.ropeSlipA, ropeSlipB: st.ropeSlipB, startPhase: st.startPhase,
       groundRuts: st.groundRuts, uprootedA: st.uprootedA, uprootedB: st.uprootedB,
       ropeWhip: st.ropeWhip, whipPhase: st.whipPhase, lacticZone: st.lacticZone, countdown15: st.countdown15,
+      bodyAngleA: st.bodyAngleA, bodyAngleB: st.bodyAngleB,
+      cadenceA: st.cadenceA, cadenceB: st.cadenceB,
+      ropeLockA: st.ropeLockA, ropeLockB: st.ropeLockB,
+      scrambleA: st.scrambleA, scrambleB: st.scrambleB,
+      crampA: st.crampA, crampB: st.crampB,
+      teamMode: !!am.teamMode, membersA: st.membersA, membersB: st.membersB,
+      syncA: st.syncA, syncB: st.syncB,
+      teamWeightA: am.teamMode && am.res.teamA ? am.res.teamA.totalWeight : null,
+      teamWeightB: am.teamMode && am.res.teamB ? am.res.teamB.totalWeight : null,
       surface: am.res.opts.surface, weather: am.res.opts.weather, winner: frame.pullWinner
     });
     $('#telemetry-wrap').innerHTML = ARENA.renderTelemetrySVG(am.history);
@@ -546,6 +767,45 @@
     renderStyleFreshness('#sb-style-b', s.styleB, s.freshnessB);
     AUDIO.speak('Victoria para ' + s.winnerName + ', ' + s.scores[0] + ' a ' + s.scores[1]);
 
+    if (am.teamMode) {
+      // Actualizar bajas médicas reales para integrantes lesionados del equipo
+      const applyTeamMed = (medList) => (medList || []).forEach((m) => {
+        const prof = findProfileById(m.id);
+        if (!prof) return;
+        const c = CAR.ensureCareer(prof);
+        c.damage = Math.min(100, Math.round(((c.damage || 0) + (m.damageDelta || 0)) * 10) / 10);
+        if (m.suspDays > 0 && m.injuries && m.injuries.length) {
+          const top = m.injuries.reduce((a, b) => ((b.days || 0) > (a.days || 0) ? b : a), m.injuries[0]);
+          const sKey = ELO.normName(prof.name); const nowTs = Date.now(); const uTs = nowTs + m.suspDays * 86400000;
+          if (!state.medSusp[sKey] || state.medSusp[sKey].untilTs < uTs) state.medSusp[sKey] = { name: prof.name, reason: top.name, days: m.suspDays, untilTs: uTs, issuedTs: nowTs };
+        }
+      });
+      applyTeamMed(am.res.teamMedical[0]);
+      applyTeamMed(am.res.teamMedical[1]);
+      if (am.opts && am.opts.tourneyMatchId && state.tourney && state.tourney.teamMode) {
+        TRN.recordResult(state.tourney, am.opts.tourneyMatchId, s.winner, s.scores, s.method);
+        if (state.tourney.finished && !state.tourney.hofRecorded) {
+          state.tourney.hofRecorded = true;
+          state.hof.teamEditions = state.hof.teamEditions || [];
+          state.hof.teamEditions.unshift({
+            edition: state.tourney.edition, format: state.tourney.teamSize + 'v' + state.tourney.teamSize + ' ' + state.tourney.format,
+            champion: TRN.nameOf(state.tourney, state.tourney.champion),
+            runnerUp: TRN.nameOf(state.tourney, state.tourney.runnerUp),
+            third: state.tourney.third ? TRN.nameOf(state.tourney, state.tourney.third) : '—'
+          });
+        }
+      }
+      await saveProfilesAll(); await saveMetaAll();
+      const fmtTeamMed = (tName, list) => {
+        const inj = (list || []).filter((m) => m.injuries && m.injuries.length);
+        if (!inj.length) return '<div class="med-item">✅ <b>' + esc(tName) + '</b>: Bloque sin lesiones clínicas relevantes.</div>';
+        return '<div class="med-item">🏥 <b>' + esc(tName) + '</b>: ' + inj.slice(0, 4).map((m) => (m.isAnchor ? '⚓ ' : '') + '<b>' + esc(m.name) + '</b> (' + m.injuries.map((i) => esc(i.name) + (i.days ? ' · ' + i.days + 'd baja' : '')).join(', ') + ')').join(' · ') + '</div>';
+      };
+      $('#verdict-box').innerHTML = '<div class="verdict-head">🏆 GANA ' + esc(s.winnerName.toUpperCase()) + ' (' + s.scores[0] + '–' + s.scores[1] + ') · ' + esc(am.res.format) + '</div>' +
+        '<div class="small-txt muted">Método: ' + esc(s.method) + ' · Duración: ' + s.durationSec + ' s · Pesos: 🔴 ' + Math.round(s.totalWeightA) + ' kg vs 🔵 ' + Math.round(s.totalWeightB) + ' kg · Picos: 🔴 ' + s.peakA + ' vs 🔵 ' + s.peakB + ' kgf · Faltas TWIF: ' + s.totalFouls + '</div>' +
+        fmtTeamMed(am.res.teamA.name, am.res.teamMedical[0]) + fmtTeamMed(am.res.teamB.name, am.res.teamMedical[1]);
+      return;
+    }
     const dElo = await commitMatchOutcome(am.res, am.profA, am.profB, am.opts);
     const mA = am.res.medical[0], mB = am.res.medical[1];
     const fmtMed = (name, m) => {
@@ -661,7 +921,7 @@
     if (t.finished) {
       const cNm = TRN.nameOf(t, t.champion), rNm = TRN.nameOf(t, t.runnerUp), tNm = TRN.nameOf(t, t.third);
       const alba = getAlbaProfile();
-      const canAlba = alba && alba.id !== t.champion && !t.albaChallenge;
+      const canAlba = !t.teamMode && alba && alba.id !== t.champion && !t.albaChallenge;
       $('#tourney-podium').innerHTML = '<div class="podium-bar"><div>🥇 <b>Campeón:</b> ' + esc(cNm) + ' &nbsp;·&nbsp; 🥈 <b>Subcampeón:</b> ' + esc(rNm) + (t.third ? ' &nbsp;·&nbsp; 🥉 <b>3.º:</b> ' + esc(tNm) : '') + '</div>' +
         (canAlba ? '<button type="button" class="btn warn small" id="btn-alba-challenge">🔒 Desafío Especial vs ' + esc(alba.name) + '</button>' : '') +
         (t.albaChallenge ? '<span class="badge gold">Desafío 🔒 Alba: ganó ' + esc(t.albaChallenge.winnerName) + ' (' + t.albaChallenge.scores.join('–') + ')</span>' : '') +
@@ -827,7 +1087,40 @@
     $('#sel-a').onchange = $('#sel-b').onchange = $('#sel-surface').onchange = $('#sel-weather').onchange = () => { if (!state.activeMatch || state.activeMatch.committed) { state.activeMatch = null; renderIdleArena(); } };
     $('#btn-swap-sides').onclick = () => { const a = $('#sel-a').value, b = $('#sel-b').value; $('#sel-a').value = b; $('#sel-b').value = a; state.activeMatch = null; renderIdleArena(); };
     $('#sel-speed').onchange = () => { if (state.activeMatch && state.activeMatch.playing) schedulePlayback(); };
-    $('#btn-start-match').onclick = () => { const { pA, pB } = getSelectedPair(); if (pA && pB && pA.id !== pB.id) startMatchLive(pA, pB); };
+    if ($('#sel-mode')) $('#sel-mode').onchange = () => {
+      state.teamMode = $('#sel-mode').value;
+      state.activeMatch = null;
+      renderTeamLineupUI();
+      renderIdleArena();
+    };
+    if ($('#btn-team-auto')) $('#btn-team-auto').onclick = () => {
+      ensureTeamLineup(true);
+      renderTeamLineupUI();
+      state.activeMatch = null;
+      renderIdleArena();
+    };
+    if ($('#btn-team-swap')) $('#btn-team-swap').onclick = () => {
+      const tmp = state.teamIdsA; state.teamIdsA = state.teamIdsB; state.teamIdsB = tmp;
+      const nA = $('#team-name-a').value; $('#team-name-a').value = $('#team-name-b').value; $('#team-name-b').value = nA;
+      renderTeamLineupUI();
+      state.activeMatch = null;
+      renderIdleArena();
+    };
+    if ($('#btn-team-fill')) $('#btn-team-fill').onclick = async () => {
+      await fillSpareProfilesTo(getCombatTeamSize() * 2);
+      ensureTeamLineup(true);
+      renderCombatSelectors();
+      renderIdleArena();
+    };
+    $('#btn-start-match').onclick = () => {
+      if (getCombatTeamSize() > 1) {
+        const { ready, teamA, teamB } = getSelectedTeams();
+        if (!ready) { alert('Completa todos los huecos de ambos equipos antes de tirar.'); return; }
+        startTeamMatchLive(teamA, teamB);
+        return;
+      }
+      const { pA, pB } = getSelectedPair(); if (pA && pB && pA.id !== pB.id) startMatchLive(pA, pB);
+    };
     $('#btn-pause-match').onclick = () => {
       const am = state.activeMatch; if (!am || am.committed) return;
       am.playing = !am.playing;
@@ -869,7 +1162,66 @@
     };
 
     // Torneo
+    if ($('#t-mode')) $('#t-mode').onchange = () => {
+      const tm = $('#t-mode').value;
+      const sz = (ENG.TEAM_FORMATS[tm] && ENG.TEAM_FORMATS[tm].size) || 1;
+      if ($('#btn-t-fill-spares')) $('#btn-t-fill-spares').classList.toggle('hidden', sz <= 1 || state.profiles.length >= sz * 4);
+    };
+    if ($('#btn-t-fill-spares')) $('#btn-t-fill-spares').onclick = async () => {
+      const tm = ($('#t-mode') && $('#t-mode').value) || '2v2';
+      const sz = (ENG.TEAM_FORMATS[tm] && ENG.TEAM_FORMATS[tm].size) || 2;
+      const target = Math.max(sz * 4, state.profiles.length);
+      const added = await fillSpareProfilesTo(target);
+      $('#tourney-msg').textContent = added > 0 ? ('Añadidos ' + added + ' competidores de prueba. Ya puedes generar el Torneo ' + tm + '.') : 'Plantilla lista para equipos.';
+      $('#btn-t-fill-spares').classList.add('hidden');
+    };
     $('#btn-create-tourney').onclick = async () => {
+      const tMode = ($('#t-mode') && $('#t-mode').value) || '1v1';
+      const tSize = (ENG.TEAM_FORMATS[tMode] && ENG.TEAM_FORMATS[tMode].size) || 1;
+      if (tSize > 1) {
+        const div = $('#t-division').value;
+        let pool = state.profiles.filter((p) => div === 'open' || ENG.weightClassOf(p.weight).id === div);
+        const numTeams = Math.floor(pool.length / tSize);
+        if (numTeams < 2) {
+          $('#tourney-msg').textContent = 'Se necesitan al menos ' + (tSize * 2) + ' competidores para un torneo ' + tMode + ' (actuales: ' + pool.length + ').';
+          if ($('#btn-t-fill-spares')) $('#btn-t-fill-spares').classList.remove('hidden');
+          return;
+        }
+        // Reparto equilibrado en N equipos por serpiente, colocando el más pesado como Ancla
+        const sorted = pool.slice().sort((a, b) => (ENG.anthro(b).ovr * 1.3 + b.weight) - (ENG.anthro(a).ovr * 1.3 + a.weight));
+        const teamNames = ['Club Rojo', 'Club Azul', 'Titanes Norte', 'Anclas Sur', 'Fuerza Vasco', 'Sierra Brava', 'Atlántico', 'Costa Hierro'];
+        const teams = Array.from({ length: numTeams }, (_, i) => ({ id: 'tm-' + (i + 1), name: (teamNames[i] || ('Equipo ' + (i + 1))) + ' (' + tMode + ')', members: [] }));
+        for (let i = 0; i < numTeams * tSize; i++) {
+          const r = Math.floor(i / numTeams);
+          const idx = r % 2 === 0 ? (i % numTeams) : (numTeams - 1 - (i % numTeams));
+          teams[idx].members.push(sorted[i]);
+        }
+        const teamMap = {};
+        teams.forEach((tm) => {
+          tm.members.sort((x, y) => (x.weight * 1.2 + x.legs * 3) - (y.weight * 1.2 + y.legs * 3));
+          const sum = ENG.summarizeTeam(tm, $('#t-surface').value);
+          tm.totalWeight = sum.totalWeight; tm.weightClass = sum.weightClass.name; tm.anchorName = sum.anchor ? sum.anchor.name : '—';
+          teamMap[tm.id] = tm;
+        });
+        const bo = Number($('#t-bestof').value) || 3;
+        state.tourney = TRN.create(teams, {
+          format: $('#t-format').value, division: div, surface: $('#t-surface').value, weather: $('#t-weather').value,
+          timeLimit90: !!($('#t-timelimit-90') && $('#t-timelimit-90').checked),
+          bestOf: bo, finalBestOf: bo === 1 ? 3 : 5, seedMode: $('#t-seed').value, edition: state.nextEdition++
+        });
+        state.tourney.teamMode = true;
+        state.tourney.teamSize = tSize;
+        state.tourney.teamMap = teamMap;
+        await saveMetaAll();
+        $('#tourney-msg').textContent = 'Torneo por Equipos ' + tMode + ' (Edición #' + state.tourney.edition + ') generado con ' + teams.length + ' equipos.';
+        if ($('#tourney-teams-preview')) {
+          $('#tourney-teams-preview').classList.remove('hidden');
+          $('#tourney-teams-preview').innerHTML = teams.map((tm) => '<div class="t-team-card"><b>' + esc(tm.name) + '</b> · ' + Math.round(tm.totalWeight) + ' kg (' + esc(tm.weightClass) + ')<div class="muted">⚓ Ancla: ' + esc(tm.anchorName) + '</div></div>').join('');
+        }
+        renderTourney();
+        return;
+      }
+      if ($('#tourney-teams-preview')) $('#tourney-teams-preview').classList.add('hidden');
       const div = $('#t-division').value;
       let pool = state.profiles.filter((p) => div === 'open' || ENG.weightClassOf(p.weight).id === div);
       if (pool.length < 2) { $('#tourney-msg').textContent = 'Se necesitan al menos 2 competidores en esta división.'; return; }
@@ -894,12 +1246,26 @@
     };
     $('#btn-t-play-next').onclick = () => {
       const next = TRN.nextPlayable(state.tourney); if (!next) return;
+      if (state.tourney.teamMode && state.tourney.teamMap) {
+        const tA = state.tourney.teamMap[next.a], tB = state.tourney.teamMap[next.b];
+        if (!tA || !tB) return;
+        setView('combat');
+        startTeamMatchLive(tA, tB, { bestOf: next.bestOf, surface: state.tourney.opts.surface, weather: state.tourney.opts.weather || 'dry', timeLimit90: !!state.tourney.opts.timeLimit90, switchSides: true, tourneyMatchId: next.id });
+        return;
+      }
       const pA = findProfileById(next.a), pB = findProfileById(next.b); if (!pA || !pB) return;
       setView('combat');
       startMatchLive(pA, pB, { bestOf: next.bestOf, surface: state.tourney.opts.surface, weather: state.tourney.opts.weather || 'dry', timeLimit90: !!state.tourney.opts.timeLimit90, switchSides: true, tourneyMatchId: next.id });
     };
     $('#btn-t-sim-next').onclick = async () => {
       const next = TRN.nextPlayable(state.tourney); if (!next) return;
+      if (state.tourney.teamMode && state.tourney.teamMap) {
+        const tA = state.tourney.teamMap[next.a], tB = state.tourney.teamMap[next.b];
+        if (!tA || !tB) return;
+        const res = ENG.simulateTeamMatch(tA, tB, { bestOf: next.bestOf, surface: state.tourney.opts.surface, weather: state.tourney.opts.weather || 'dry', timeLimit90: !!state.tourney.opts.timeLimit90, switchSides: true });
+        TRN.recordResult(state.tourney, next.id, res.summary.winner, res.summary.scores, res.summary.method);
+        await saveMetaAll(); renderTourney(); return;
+      }
       const pA = findProfileById(next.a), pB = findProfileById(next.b); if (!pA || !pB) return;
       const res = ENG.simulateMatch(pA, pB, { bestOf: next.bestOf, surface: state.tourney.opts.surface, weather: state.tourney.opts.weather || 'dry', timeLimit90: !!state.tourney.opts.timeLimit90, switchSides: true });
       await commitMatchOutcome(res, pA, pB, { tourneyMatchId: next.id });
@@ -909,6 +1275,18 @@
       let guard = 0;
       while (state.tourney && !state.tourney.finished && guard++ < 200) {
         const next = TRN.nextPlayable(state.tourney); if (!next) break;
+        if (state.tourney.teamMode && state.tourney.teamMap) {
+          const tA = state.tourney.teamMap[next.a], tB = state.tourney.teamMap[next.b];
+          if (!tA || !tB) break;
+          const res = ENG.simulateTeamMatch(tA, tB, { bestOf: next.bestOf, surface: state.tourney.opts.surface, weather: state.tourney.opts.weather || 'dry', timeLimit90: !!state.tourney.opts.timeLimit90, switchSides: true });
+          TRN.recordResult(state.tourney, next.id, res.summary.winner, res.summary.scores, res.summary.method);
+          if (state.tourney.finished && !state.tourney.hofRecorded) {
+            state.tourney.hofRecorded = true;
+            state.hof.teamEditions = state.hof.teamEditions || [];
+            state.hof.teamEditions.unshift({ edition: state.tourney.edition, format: state.tourney.teamSize + 'v' + state.tourney.teamSize + ' ' + state.tourney.format, champion: TRN.nameOf(state.tourney, state.tourney.champion), runnerUp: TRN.nameOf(state.tourney, state.tourney.runnerUp), third: state.tourney.third ? TRN.nameOf(state.tourney, state.tourney.third) : '—' });
+          }
+          continue;
+        }
         const pA = findProfileById(next.a), pB = findProfileById(next.b); if (!pA || !pB) break;
         const res = ENG.simulateMatch(pA, pB, { bestOf: next.bestOf, surface: state.tourney.opts.surface, weather: state.tourney.opts.weather || 'dry', timeLimit90: !!state.tourney.opts.timeLimit90, switchSides: true });
         await commitMatchOutcome(res, pA, pB, { tourneyMatchId: next.id });

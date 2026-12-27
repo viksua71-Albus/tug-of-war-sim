@@ -8,13 +8,13 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <title>Sogatira Sim 1v1 v1.2 · Simulador de tracción y torneos TWIF</title>
-  <link rel="stylesheet" href="styles.css?v=1.4">
+  <link rel="stylesheet" href="styles.css?v=1.5">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="brand-ico">🪢</span>
-      <div><b>SOGATIRA</b> <span class="brand-sub">SIM 1v1</span> <span class="ver">v1.4</span></div>
+      <div><b>SOGATIRA</b> <span class="brand-sub">SIM 1v1</span> <span class="ver">v1.5</span></div>
     </div>
     <nav class="tabs" id="tabs-top" aria-label="Secciones">
       <button class="tab" data-view="setup" type="button">Competidores</button>
@@ -94,9 +94,45 @@
     <section id="view-combat" class="view">
       <div class="card controls-bar">
         <div class="ctl-group">
-          <label>🔴 Esquina Roja<select id="sel-a"></select></label>
-          <button type="button" class="btn ghost small" id="btn-swap-sides" title="Intercambiar esquinas">⇄</button>
-          <label>🔵 Esquina Azul<select id="sel-b"></select></label>
+          <label>Modalidad
+            <select id="sel-mode">
+              <option value="1v1" selected>👤 1v1 Individual</option>
+              <option value="2v2">👥 2v2 Dúos</option>
+              <option value="4v4">👥 4v4 Cuartetos</option>
+              <option value="8v8">🏆 8v8 Oficial TWIF</option>
+            </select>
+          </label>
+          <div class="ctl-inline" id="ctl-1v1">
+            <label>🔴 Esquina Roja<select id="sel-a"></select></label>
+            <button type="button" class="btn ghost small" id="btn-swap-sides" title="Intercambiar esquinas">⇄</button>
+            <label>🔵 Esquina Azul<select id="sel-b"></select></label>
+          </div>
+        </div>
+        <div id="team-lineup-panel" class="team-lineup-panel hidden">
+          <div class="team-bar-top">
+            <div class="row-gap">
+              <button type="button" class="btn ghost small" id="btn-team-auto">⚖️ Auto-alinear equilibrado</button>
+              <button type="button" class="btn ghost small" id="btn-team-swap">⇄ Intercambiar equipos</button>
+              <button type="button" class="btn warn small" id="btn-team-fill">➕ Completar huecos de prueba</button>
+            </div>
+            <div id="team-lineup-status" class="small-txt muted"></div>
+          </div>
+          <div class="team-cols">
+            <div class="team-box red">
+              <div class="team-box-head">
+                <input type="text" id="team-name-a" value="Equipo Rojo" maxlength="26" aria-label="Nombre Equipo Rojo">
+                <span id="team-weight-a" class="badge red">0 kg</span>
+              </div>
+              <div id="team-slots-a" class="team-slots"></div>
+            </div>
+            <div class="team-box blue">
+              <div class="team-box-head">
+                <input type="text" id="team-name-b" value="Equipo Azul" maxlength="26" aria-label="Nombre Equipo Azul">
+                <span id="team-weight-b" class="badge blue">0 kg</span>
+              </div>
+              <div id="team-slots-b" class="team-slots"></div>
+            </div>
+          </div>
         </div>
         <div class="ctl-group">
           <label>Superficie
@@ -268,6 +304,14 @@
           </div>
         </div>
         <div class="tourney-setup mt8">
+          <label>Modalidad
+            <select id="t-mode">
+              <option value="1v1" selected>1v1 Individual</option>
+              <option value="2v2">2v2 Equipos</option>
+              <option value="4v4">4v4 Equipos</option>
+              <option value="8v8">8v8 TWIF Equipos</option>
+            </select>
+          </label>
           <label>Formato
             <select id="t-format">
               <option value="double">Doble Eliminación oficial (con Bracket Reset)</option>
@@ -316,7 +360,8 @@
           <label class="chk-inline"><input type="checkbox" id="t-timelimit-90"> ⏱️ Límite 90 s</label>
           <button type="button" class="btn primary" id="btn-create-tourney">⚡ Generar Torneo</button>
         </div>
-        <div id="tourney-msg" class="muted mt6"></div>
+        <div class="row-between mt6"><div id="tourney-msg" class="muted"></div><button type="button" class="btn warn small hidden" id="btn-t-fill-spares">➕ Completar plantilla para equipos</button></div>
+        <div id="tourney-teams-preview" class="tourney-teams-preview hidden"></div>
       </div>
 
       <div id="tourney-active" class="hidden mt12">
@@ -364,20 +409,20 @@
   <!-- Modal Ficha de Competidor -->
   <div id="profile-modal" class="modal hidden" role="dialog" aria-modal="true"></div>
 
-  <script src="db.js?v=1.4"></script>
-  <script src="engine.js?v=1.4"></script>
-  <script src="arena.js?v=1.4"></script>
-  <script src="faces.js?v=1.4"></script>
-  <script src="audio.js?v=1.4"></script>
-  <script src="bulk.js?v=1.4"></script>
-  <script src="countdown.js?v=1.4"></script>
-  <script src="elo.js?v=1.4"></script>
-  <script src="career.js?v=1.4"></script>
-  <script src="tourney.js?v=1.4"></script>
-  <script src="hof.js?v=1.4"></script>
-  <script src="profile.js?v=1.4"></script>
-  <script src="compare.js?v=1.4"></script>
-  <script src="broadcast.js?v=1.4"></script>
-  <script src="app.js?v=1.4"></script>
+  <script src="db.js?v=1.5"></script>
+  <script src="engine.js?v=1.5"></script>
+  <script src="arena.js?v=1.5"></script>
+  <script src="faces.js?v=1.5"></script>
+  <script src="audio.js?v=1.5"></script>
+  <script src="bulk.js?v=1.5"></script>
+  <script src="countdown.js?v=1.5"></script>
+  <script src="elo.js?v=1.5"></script>
+  <script src="career.js?v=1.5"></script>
+  <script src="tourney.js?v=1.5"></script>
+  <script src="hof.js?v=1.5"></script>
+  <script src="profile.js?v=1.5"></script>
+  <script src="compare.js?v=1.5"></script>
+  <script src="broadcast.js?v=1.5"></script>
+  <script src="app.js?v=1.5"></script>
 </body>
 </html>

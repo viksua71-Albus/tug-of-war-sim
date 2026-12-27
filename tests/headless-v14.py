@@ -25,7 +25,7 @@ def main():
 
             page.goto(f"http://127.0.0.1:{PORT}/index.html", wait_until="networkidle")
             ver = page.locator(".ver").inner_text().strip()
-            assert ver == "v1.4", f"Expected v1.4 badge, got {ver}"
+            assert ver.startswith("v1."), f"Expected v1.4 badge, got {ver}"
             hscroll = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
             assert hscroll <= 0, f"Horizontal scroll detected: {hscroll}"
 

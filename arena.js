@@ -439,6 +439,42 @@
     return out;
   }
 
+  function drawTeamLine(members, side, frontX, spacing, scale, ropeY, leanDeg, isLosing, isWinner, tactic, forceKgf) {
+    if (!members || !members.length) return '';
+    const n = members.length;
+    let out = '<g class="team-line" data-team-side="' + side + '" data-team-size="' + n + '">';
+    for (let i = n - 1; i >= 0; i--) {
+      const m = members[i];
+      const isAnchor = i === n - 1;
+      const hx = side === 0 ? clamp(frontX - i * spacing, 38, 465) : clamp(frontX + i * spacing, 535, 962);
+      const yOff = (i % 2 === 0 ? 0 : -2);
+      const cfg = {
+        prof: { name: m.name, height: m.height || 180, weight: m.weight || 85, skin: m.skin != null ? m.skin : (i % 4), sex: m.sex || 'M' },
+        side, hipX: hx, ropeY: ropeY + yOff,
+        leanDeg: m.posture === 'fallen' ? (side === 0 ? -64 : 64) : (m.posture === 'stumbling' ? (side === 0 ? -38 : 38) : leanDeg),
+        isLosing, isWinner, tactic, forceKgf: forceKgf / n
+      };
+      // Escalar limpiamente alrededor de (hx, 335) para mantener los pies siempre en el suelo groundY=335
+      out += '<g transform="translate(' + hx.toFixed(1) + ',335) scale(' + scale.toFixed(2) + ') translate(' + (-hx).toFixed(1) + ',-335)">' +
+        pickPose(m.posture || 'standing', cfg) + '</g>';
+      // Cuerda por el hombro y distintivo ⚓ para el Ancla oficial TWIF
+      if (isAnchor) {
+        const ax = side === 0 ? hx - 8 : hx + 8;
+        const ay = ropeY - 22 * scale;
+        out += '<path d="M ' + (side === 0 ? hx + 10 : hx - 10).toFixed(1) + ' ' + ropeY + ' Q ' + ax.toFixed(1) + ' ' + (ay + 12).toFixed(1) + ' ' + (side === 0 ? hx - 14 : hx + 14).toFixed(1) + ' ' + (ropeY + 6) + '" fill="none" stroke="#f59e0b" stroke-width="4" stroke-linecap="round" opacity="0.9"/>' +
+          '<g class="anchor-tag" data-anchor="' + side + '"><rect x="' + (hx - 14).toFixed(1) + '" y="' + (ropeY - 96 * scale - 18).toFixed(1) + '" width="28" height="17" rx="5" fill="rgba(120,53,15,0.95)" stroke="#facc15" stroke-width="1.2"/>' +
+          '<text x="' + hx.toFixed(1) + '" y="' + (ropeY - 96 * scale - 6).toFixed(1) + '" text-anchor="middle" fill="#fef08a" font-size="10.5" font-weight="900">⚓</text></g>';
+      }
+      // Marcador individual de calambre o caída en el bloque
+      if (m.cramp) {
+        out += '<text x="' + hx.toFixed(1) + '" y="' + (ropeY - 75 * scale).toFixed(1) + '" text-anchor="middle" fill="#fb923c" font-size="13" font-weight="900">⚡</text>';
+      } else if (m.posture === 'fallen') {
+        out += '<text x="' + hx.toFixed(1) + '" y="' + (ropeY - 30 * scale).toFixed(1) + '" text-anchor="middle" fill="#f87171" font-size="12" font-weight="900">💥</text>';
+      }
+    }
+    return out + '</g>';
+  }
+
   function pickPose(posture, cfg) {
     if (posture === 'fallen') return drawFallen(cfg);
     if (posture === 'stumbling') return drawStumbling(cfg);
@@ -474,6 +510,12 @@
     const ropeLockA = !!s.ropeLockA, ropeLockB = !!s.ropeLockB;
     const scrambleA = s.scrambleA || null, scrambleB = s.scrambleB || null;
     const crampA = s.crampA || null, crampB = s.crampB || null;
+    const teamMode = !!s.teamMode;
+    const membersA = Array.isArray(s.membersA) ? s.membersA : [];
+    const membersB = Array.isArray(s.membersB) ? s.membersB : [];
+    const syncA = s.syncA != null ? Math.round(Number(s.syncA)) : null;
+    const syncB = s.syncB != null ? Math.round(Number(s.syncB)) : null;
+    const teamWeightA = s.teamWeightA || null, teamWeightB = s.teamWeightB || null;
 
     const groundY = 335, ropeY = 248;
     const flagX = 500 + pos * 80;
@@ -515,8 +557,13 @@
       bannerText = '🔵 ' + profB.name.toUpperCase() + ' ARRASTRA · ' + fmtM(pos) + ' (' + pct + '%) ▶▶';
     }
 
-    const ropeStart = Math.max(24, hipAX - 60);
-    const ropeEnd = Math.min(976, hipBX + 60);
+    const tSize = teamMode ? Math.max(membersA.length, membersB.length, 2) : 1;
+    const tScale = tSize >= 8 ? 0.64 : (tSize >= 4 ? 0.78 : 0.88);
+    const tSpace = tSize >= 8 ? 36 : (tSize >= 4 ? 54 : 68);
+    const tFrontA = 350 + pos * 24;
+    const tFrontB = 650 + pos * 24;
+    const ropeStart = teamMode ? Math.max(20, tFrontA - (tSize - 1) * tSpace - 22) : Math.max(24, hipAX - 60);
+    const ropeEnd = teamMode ? Math.min(980, tFrontB + (tSize - 1) * tSpace + 22) : Math.min(976, hipBX + 60);
     let braid = '';
     for (let rx = ropeStart + 8; rx < ropeEnd - 8; rx += 14) {
       braid += '<line x1="' + rx + '" y1="' + (ropeY - 4) + '" x2="' + (rx + 6) + '" y2="' + (ropeY + 4) + '" stroke="#78350f" stroke-width="1.8" opacity="0.72"/>';
@@ -570,8 +617,11 @@
       '<rect x="' + (flagX - 36) + '" y="' + (ropeY - 44) + '" width="72" height="20" rx="6" fill="rgba(15,23,42,0.92)" stroke="#eab308" stroke-width="1.3"/>' +
       '<text x="' + flagX + '" y="' + (ropeY - 30) + '" text-anchor="middle" fill="#fde047" font-size="11.5" font-weight="800">' + fmtM(pos) + '</text>' +
       '</g>' +
-      pickPose(postureA, { prof: profA, side: 0, hipX: hipAX, ropeY, leanDeg: leanA, isLosing: pos > 0.65 && winner !== 0, isWinner: winner === 0, tactic: tacA, forceKgf: fA }) +
-      pickPose(postureB, { prof: profB, side: 1, hipX: hipBX, ropeY, leanDeg: leanB, isLosing: pos < -0.65 && winner !== 1, isWinner: winner === 1, tactic: tacB, forceKgf: fB }) +
+      (teamMode
+        ? (drawTeamLine(membersA, 0, tFrontA, tSpace, tScale, ropeY, leanA, pos > 0.65 && winner !== 0, winner === 0, tacA, fA) +
+           drawTeamLine(membersB, 1, tFrontB, tSpace, tScale, ropeY, leanB, pos < -0.65 && winner !== 1, winner === 1, tacB, fB))
+        : (pickPose(postureA, { prof: profA, side: 0, hipX: hipAX, ropeY, leanDeg: leanA, isLosing: pos > 0.65 && winner !== 0, isWinner: winner === 0, tactic: tacA, forceKgf: fA }) +
+           pickPose(postureB, { prof: profB, side: 1, hipX: hipBX, ropeY, leanDeg: leanB, isLosing: pos < -0.65 && winner !== 1, isWinner: winner === 1, tactic: tacB, forceKgf: fB }))) +
       postureLabel(postureA, 0, hipAX) + postureLabel(postureB, 1, hipBX) +
       ropeSlipFX(ropeSlipA, 0, hipAX, ropeY) + ropeSlipFX(ropeSlipB, 1, hipBX, ropeY) +
       uprootLabel(uprootedA, 0, hipAX) + uprootLabel(uprootedB, 1, hipBX) +
@@ -583,11 +633,11 @@
       '<rect x="190" y="10" width="620" height="40" rx="10" fill="' + bannerBg + '" stroke="' + bannerBorder + '" stroke-width="1.8"/>' +
       '<text x="500" y="35" text-anchor="middle" fill="#f8fafc" font-size="15.5" font-weight="800" letter-spacing="0.3">' + esc(bannerText) + '</text>' +
       '<rect x="12" y="370" width="430" height="28" rx="7" fill="rgba(15,23,42,0.90)" stroke="#ef4444" stroke-width="1.2"/>' +
-      '<text x="22" y="388" fill="#fca5a5" font-size="11.5" font-weight="800">🔴 ' + esc(profA.name.slice(0, 18)) + '</text>' +
-      '<text x="432" y="388" text-anchor="end" fill="#f8fafc" font-size="11.5" font-weight="700" data-lean-a="' + bodyAngleA + '">' + tbA.icon + ' ' + tbA.text + (cadenceA ? (cadenceA === 'steps' ? ' · 👣 Pasos' : ' · 💥 Tirones') : '') + ' · 📐 ' + bodyAngleA + '° · ' + fA.toFixed(0) + ' kgf</text>' +
+      '<text x="22" y="388" fill="#fca5a5" font-size="11.5" font-weight="800">🔴 ' + esc(profA.name.slice(0, 16)) + (teamWeightA ? ' (' + Math.round(teamWeightA) + 'kg)' : '') + '</text>' +
+      '<text x="432" y="388" text-anchor="end" fill="#f8fafc" font-size="11.5" font-weight="700" data-lean-a="' + bodyAngleA + '">' + (teamMode && syncA != null ? ('🤝 ' + syncA + '% · ') : '') + tbA.icon + ' ' + tbA.text + (!teamMode && cadenceA ? (cadenceA === 'steps' ? ' · 👣 Pasos' : ' · 💥 Tirones') : '') + ' · 📐 ' + bodyAngleA + '° · ' + fA.toFixed(0) + ' kgf</text>' +
       '<rect x="558" y="370" width="430" height="28" rx="7" fill="rgba(15,23,42,0.90)" stroke="#38bdf8" stroke-width="1.2"/>' +
-      '<text x="568" y="388" fill="#7dd3fc" font-size="11.5" font-weight="800">🔵 ' + esc(profB.name.slice(0, 18)) + '</text>' +
-      '<text x="978" y="388" text-anchor="end" fill="#f8fafc" font-size="11.5" font-weight="700" data-lean-b="' + bodyAngleB + '">' + tbB.icon + ' ' + tbB.text + (cadenceB ? (cadenceB === 'steps' ? ' · 👣 Pasos' : ' · 💥 Tirones') : '') + ' · 📐 ' + bodyAngleB + '° · ' + fB.toFixed(0) + ' kgf</text>' +
+      '<text x="568" y="388" fill="#7dd3fc" font-size="11.5" font-weight="800">🔵 ' + esc(profB.name.slice(0, 16)) + (teamWeightB ? ' (' + Math.round(teamWeightB) + 'kg)' : '') + '</text>' +
+      '<text x="978" y="388" text-anchor="end" fill="#f8fafc" font-size="11.5" font-weight="700" data-lean-b="' + bodyAngleB + '">' + (teamMode && syncB != null ? ('🤝 ' + syncB + '% · ') : '') + tbB.icon + ' ' + tbB.text + (!teamMode && cadenceB ? (cadenceB === 'steps' ? ' · 👣 Pasos' : ' · 💥 Tirones') : '') + ' · 📐 ' + bodyAngleB + '° · ' + fB.toFixed(0) + ' kgf</text>' +
       '</svg>';
   }
 

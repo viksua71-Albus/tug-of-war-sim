@@ -1,4 +1,4 @@
-# Sogatira Sim 1v1 (v1.4)
+# Sogatira Sim 1v1 (v1.5)
 
 Simulador web estático (PWA para PC, español de España, sin micrófono) de **Sogatira 1 contra 1 (Tug of War)** con motor biomecánico real de tracción, agarre y fricción por superficie.
 
@@ -35,3 +35,9 @@ https://viksua71-albus.github.io/tug-of-war-sim/
 - **Cadencia de pasos atrás vs tirones bruscos (*Step-Back Cadence*):** alternancia automática entre `👣 Pasos coordinados` (estabilidad en lluvia/barro) y `💥 Tirones agresivos` (mayor arranque de huella a costa de desgaste y resbalón).
 - **Reincorporación tras caída (*Scramble Recovery*):** intento real de levantarse sobre la marcha (`🔄 REINCORPORACIÓN`) si cae lejos de la derrota (`< 2,6 m`) conservando piernas/espalda, cediendo terreno real o fallando en barro intenso.
 - **Calambre o tirón agudo en mitad de la tirada (*In-Match Muscle Cramp*):** en *Zona Láctica* o Supermatch con baja frescura, `⚡ CALAMBRE EN CUÁDRICEPS` / `⚡ TIRÓN EN ESPALDA BAJA` en directo que desploma la tracción temporalmente y se traslada al parte médico oficial con días de baja reales.
+
+### Novedades v1.5 — Competición por Equipos (2v2, 4v4 y 8v8 TWIF)
+- **Selector de modalidad en Combate (`1v1`, `2v2`, `4v4`, `8v8 TWIF`):** alineaciones completas con auto-reparto equilibrado por peso/OVR, colocación automática del **Ancla (`⚓`)**, nombres editables, suma oficial de pesos TWIF y completado de huecos de prueba en 1 clic sin tocar nunca a 🔒 Alba ni a la plantilla existente.
+- **Motor físico real de equipos:** rol de `⚓ Ancla` atrás (mayor estabilidad/frenado a costa de carga lumbar/hombro), `🤝 Sincronización colectiva` (0–100 %) que multiplica la tracción al tirar en bloque y cae ante resbalones/caídas/calambres individuales, faltas colectivas TWIF (`X/3`) con revisión arbitral sin spoilers y parte médico individualizado del equipo.
+- **Arena SVG multi-tirador:** fila completa de 2, 4 u 8 tiradores por lado con proporciones humanas limpias, distintivo `⚓` y cuerda sobre el hombro del Ancla, caídas/calambres por miembro y HUD de peso total + sincronización.
+- **Torneo por Equipos:** alterna en Torneo entre `1v1` y `2v2` / `4v4` / `8v8 TWIF` con cuadros de Doble Eliminación, Eliminación Directa o Liga por equipos sin corromper el Salón de la Fama individual.
