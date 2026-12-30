@@ -341,7 +341,15 @@
       sel.innerHTML = '<option value="">Sin reserva</option>' +
         avail.map((p) => '<option value="' + esc(p.id) + '">' + (p.protected ? '🔒 ' : '') + esc(p.name) + ' (' + p.weight + ' kg · ' + p.height + ' cm)</option>').join('');
       if (curVal && avail.some((p) => p.id === curVal)) sel.value = curVal;
-      else if (avail.length && !curVal) { sel.value = avail[0].id; if (side === 'a') state.teamReserveA = avail[0].id; else state.teamReserveB = avail[0].id; }
+      else if (avail.length && !curVal) {
+        // Por defecto, elegir un reserva que respete el límite de peso TWIF del equipo.
+        const starters = (side === 'a' ? state.teamIdsA : state.teamIdsB).map((id) => findProfileById(id)).filter(Boolean);
+        const total = starters.reduce((sum, p) => sum + p.weight, 0);
+        const limit = starters.length ? ENG.twifLimitForTeam(total, starters.length) : 9999;
+        const legal = avail.filter((p) => starters.some((m) => total - m.weight + p.weight <= limit));
+        const chosen = legal[0] || avail[0];
+        sel.value = chosen.id; if (side === 'a') state.teamReserveA = chosen.id; else state.teamReserveB = chosen.id;
+      }
       sel.onchange = () => { if (side === 'a') state.teamReserveA = sel.value; else state.teamReserveB = sel.value; updateTeamWeightsHeader(); };
     };
     fillReserveSel('#team-reserve-a', state.teamIdsA.concat(state.teamIdsB), 'a');
@@ -646,12 +654,34 @@
     box.prepend(div);
   }
 
+  function playedTeamWeight(am, side, pullNum) {
+    const team = side === 0 ? am.res.teamA : am.res.teamB;
+    let w = team.totalWeight;
+    (am.res.summary.substitutions || []).forEach((x) => {
+      if (!x.blocked && x.side === side && (pullNum == null || x.pullNum <= pullNum)) w = x.newTotalKg;
+    });
+    return w;
+  }
+
   function stepPlayback() {
     const am = state.activeMatch;
     if (!am) return;
     if (am.ptr >= am.flatSteps.length) { finishLiveMatch(); return; }
     const frame = am.flatSteps[am.ptr++];
     const st = frame.step;
+    if (am.teamMode && frame.isFirst) {
+      [0, 1].forEach((side) => {
+        const team = side === 0 ? am.res.teamA : am.res.teamB;
+        const mem = side === 0 ? st.membersA : st.membersB;
+        const anchor = mem && mem.length ? mem[mem.length - 1].name : (team.anchor ? team.anchor.name : '');
+        $('#sb-meta-' + (side === 0 ? 'a' : 'b')).textContent = Math.round(playedTeamWeight(am, side, frame.pullNum)) + ' kg · ' + team.weightClass.name + ' · ⚓ ' + anchor;
+      });
+    }
+    if ($('#live-subs')) {
+      const shownSubs = am.teamMode ? (am.res.summary.substitutions || []).filter((x) => x.pullNum <= frame.pullNum) : [];
+      $('#live-subs').classList.toggle('hidden', !shownSubs.length);
+      $('#live-subs').innerHTML = shownSubs.map((x) => '<div data-sub="' + (x.blocked ? 'blocked' : 'in') + '"><b>T' + x.pullNum + '</b> · ' + esc(x.text) + '</div>').join('');
+    }
     if (frame.isFirst) {
       am.history = [];
       if (am.teamMode && am.res.summary.substitutions && frame.pullNum > 1) {
@@ -680,8 +710,8 @@
         teamMode: !!am.teamMode,
         membersA: st.membersA, membersB: st.membersB,
         syncA: st.syncA, syncB: st.syncB,
-        teamWeightA: am.teamMode && am.res.teamA ? am.res.teamA.totalWeight : null,
-        teamWeightB: am.teamMode && am.res.teamB ? am.res.teamB.totalWeight : null,
+        teamWeightA: am.teamMode && am.res.teamA ? playedTeamWeight(am, 0, frame.pullNum) : null,
+        teamWeightB: am.teamMode && am.res.teamB ? playedTeamWeight(am, 1, frame.pullNum) : null,
         surface: am.res.opts.surface, weather: am.res.opts.weather, ropeType: am.res.opts.ropeType || 'natural',
         coachOrderA: st.coachOrderA, coachOrderB: st.coachOrderB,
         alignmentA: am.res.summary.alignmentA, alignmentB: am.res.summary.alignmentB,
@@ -727,8 +757,8 @@
       crampA: st.crampA, crampB: st.crampB,
       teamMode: !!am.teamMode, membersA: st.membersA, membersB: st.membersB,
       syncA: st.syncA, syncB: st.syncB,
-      teamWeightA: am.teamMode && am.res.teamA ? am.res.teamA.totalWeight : null,
-      teamWeightB: am.teamMode && am.res.teamB ? am.res.teamB.totalWeight : null,
+      teamWeightA: am.teamMode && am.res.teamA ? playedTeamWeight(am, 0, frame.pullNum) : null,
+      teamWeightB: am.teamMode && am.res.teamB ? playedTeamWeight(am, 1, frame.pullNum) : null,
       surface: am.res.opts.surface, weather: am.res.opts.weather, ropeType: am.res.opts.ropeType || 'natural',
       coachOrderA: st.coachOrderA, coachOrderB: st.coachOrderB,
       alignmentA: am.res.summary.alignmentA, alignmentB: am.res.summary.alignmentB,
@@ -950,91 +980,222 @@
     if (!t.walkovers) t.walkovers = {};
   }
 
+  function tourneyMedicalCheck(t, prof, ctxMatch) {
+    return ENG.preMatchMedicalCheck(prof, t.nightFatigue[prof.id] || null, CAR.getActiveSuspension(state.medSusp, prof.name), {
+      createdTs: t.createdTs || 1,
+      grandFinal: !!(ctxMatch && (ctxMatch.id === 'GF-1' || ctxMatch.id === 'GF-RESET' || ctxMatch.id === 'PO-FIN')),
+      previousInjuryReviewed: !!(t.previousInjuriesReviewed && t.previousInjuriesReviewed[prof.id])
+    });
+  }
+
   function recordTourneyNightFatigue(t, res, matchId) {
     if (!t || !res) return;
     ensureTourneyNightState(t);
     const m = TRN.getMatch(t, matchId);
     if (!m) return;
-    if (res.teamMode) {
-      const saveTeam = (list) => (list || []).forEach((st) => {
-        const prev = t.nightFatigue[st.id] || {};
-        t.nightFatigue[st.id] = ENG.recoverNightFatigue({
-          grip: st.grip, quads: st.quads, back: st.back, palmWear: st.palmWear,
-          roundsPlayed: (prev.roundsPlayed || 0) + 1
-        });
+    const save = (id, st, med, teamSize) => {
+      if (!st) return;
+      const prev = t.nightFatigue[id] || {};
+      t.nightFatigue[id] = ENG.recoverNightFatigue({
+        grip: st.grip, quads: st.quads, back: st.back, palmWear: st.palmWear,
+        roundsPlayed: (prev.roundsPlayed || 0) + 1,
+        weather: res.opts ? res.opts.weather : (t.opts && t.opts.weather),
+        ropeType: res.opts ? res.opts.ropeType : (t.opts && t.opts.ropeType),
+        medical: med || { injuries: [] },
+        teamSize: teamSize || 1,
+        seed: t.id + '|' + t.edition + '|' + matchId + '|' + id + '|' + ((prev.roundsPlayed || 0) + 1)
       });
-      saveTeam(res.summary.finalMembersA);
-      saveTeam(res.summary.finalMembersB);
+    };
+    if (res.teamMode) {
+      [0, 1].forEach((side) => {
+        const list = side === 0 ? res.summary.finalMembersA : res.summary.finalMembersB;
+        const meds = (res.teamMedical && res.teamMedical[side]) || [];
+        (list || []).forEach((st) => {
+          const team = t.teamMap && t.teamMap[side === 0 ? m.a : m.b];
+          save(st.id, st, meds.find((x) => x.id === st.id), team ? team.members.length : (t.teamSize || 4));
+          // El cambio entre tiradas ya se ha producido: el reserva que entró permanece en la alineación del torneo.
+        });
+        (res.removedMembers || []).filter((x) => x.side === side).forEach((st) => {
+          const team0 = t.teamMap && t.teamMap[side === 0 ? m.a : m.b];
+          save(st.id, st, { injuries: [] }, team0 ? team0.members.length : (t.teamSize || 4));
+        });
+        const team = t.teamMap && t.teamMap[side === 0 ? m.a : m.b];
+        if (team && list && list.length === team.members.length) {
+          const pool = team.members.concat(team.reserves || []);
+          const members = list.map((st) => pool.find((x) => x.id === st.id));
+          if (members.every(Boolean)) {
+            const ids = new Set(members.map((x) => x.id));
+            team.reserves = pool.filter((x) => !ids.has(x.id));
+            team.members = members;
+          }
+        }
+      });
     } else {
-      const prevA = t.nightFatigue[m.a] || {};
-      const prevB = t.nightFatigue[m.b] || {};
-      if (res.summary.finalFatA) t.nightFatigue[m.a] = ENG.recoverNightFatigue(Object.assign({}, res.summary.finalFatA, { roundsPlayed: (prevA.roundsPlayed || 0) + 1 }));
-      if (res.summary.finalFatB) t.nightFatigue[m.b] = ENG.recoverNightFatigue(Object.assign({}, res.summary.finalFatB, { roundsPlayed: (prevB.roundsPlayed || 0) + 1 }));
+      save(m.a, res.summary.finalFatA, res.medical && res.medical[0], 1);
+      save(m.b, res.summary.finalFatB, res.medical && res.medical[1], 1);
     }
   }
 
-  function checkTeamPreMatchMedical(t, team) {
+  function assignTourneyReserves(teams, spares, tSize) {
+    const remaining = spares.slice();
+    teams.forEach((tm) => {
+      tm.reserves = []; tm.coachQuality = 7;
+      tm.twifLimitKg = ENG.twifLimitForTeam(tm.members.reduce((s, x) => s + x.weight, 0), tSize);
+    });
+    for (let round = 0; round < 2 && remaining.length; round++) {
+      teams.forEach((tm) => {
+        if (!remaining.length) return;
+        const total = tm.members.reduce((s, x) => s + x.weight, 0);
+        // Preferir reservas que puedan sustituir legalmente a cualquier titular.
+        remaining.sort((x, y) => x.weight - y.weight);
+        let best = -1;
+        if (round === 0) {
+          // Entre los legales para el titular más ligero, elegir el más parecido al peso medio.
+          const lightest = Math.min.apply(null, tm.members.map((x) => x.weight));
+          let bestScore = Infinity;
+          remaining.forEach((r, i) => {
+            const legal = total - lightest + r.weight <= tm.twifLimitKg;
+            const score = (legal ? 0 : 1000) + (legal ? Math.abs(r.weight - total / tm.members.length) : r.weight);
+            if (score < bestScore) { bestScore = score; best = i; }
+          });
+          // Si otro equipo espera reserva, no repartir de forma que agote necesariamente a los ligeros:
+          if (best < 0) best = 0;
+        } else best = 0;
+        tm.reserves.push(remaining.splice(best, 1)[0]);
+      });
+    }
+  }
+
+  function checkTeamPreMatchMedical(t, team, match) {
     ensureTourneyNightState(t);
-    const limitKg = ENG.twifLimitForTeam(team.members.length, team.members.reduce((s, m) => s + m.weight, 0));
+    const initialKg = team.members.reduce((s, m) => s + m.weight, 0);
+    if (!team.twifLimitKg) team.twifLimitKg = ENG.twifLimitForTeam(initialKg, team.members.length);
+    const limitKg = team.twifLimitKg;
+    if (!Array.isArray(team.reserves)) team.reserves = [];
     const log = [];
+    let failure = null;
     for (let i = 0; i < team.members.length; i++) {
       const mem = team.members[i];
-      const nf = t.nightFatigue[mem.id] || null;
-      const susp = CAR.getActiveSuspension(state.medSusp, mem.name);
-      const chk = ENG.preMatchMedicalCheck(mem, nf, susp);
-      if (!chk.cleared) {
-        // Intentar sustituir por reserva legal sin superar el límite TWIF
-        const usedIds = new Set(team.members.map((x) => x.id));
-        const candList = (team.reserves || []).filter((r) => !usedIds.has(r.id));
-        const baseW = team.members.reduce((s, x, idx) => s + (idx === i ? 0 : x.weight), 0);
-        const legalRes = candList.find((r) => (baseW + r.weight) <= limitKg && ENG.preMatchMedicalCheck(r, t.nightFatigue[r.id], CAR.getActiveSuspension(state.medSusp, r.name)).cleared);
-        if (legalRes) {
-          team.members[i] = legalRes;
-          log.push('🔁 Revisión médica en ' + team.name + ': ' + mem.name + ' retirado (' + chk.reason + '), entra reserva ' + legalRes.name);
-        } else {
-          return { cleared: false, reason: mem.name + ' retirado (' + chk.reason + ') sin reserva legal TWIF', log };
+      const live = findProfileById(mem.id) || mem;
+      const chk = tourneyMedicalCheck(t, Object.assign({}, mem, { career: live.career }), match);
+      if (chk.cleared) continue;
+      const usedIds = new Set(team.members.map((x) => x.id));
+      const baseW = team.members.reduce((s, x, idx) => s + (idx === i ? 0 : x.weight), 0);
+      const legalRes = team.reserves
+        .filter((r) => !usedIds.has(r.id))
+        .filter((r) => (baseW + r.weight) <= limitKg && tourneyMedicalCheck(t, findProfileById(r.id) || r, match).cleared)
+        .sort((x, y) => bScore(y) - bScore(x))[0];
+      if (legalRes) {
+        team.members[i] = legalRes;
+        team.reserves = team.reserves.filter((r) => r.id !== legalRes.id);
+        // El retirado pasa al banquillo y solo podrá volver si supera una nueva revisión médica.
+        team.reserves.push(mem);
+        const text = '🔁 Revisión médica en ' + team.name + ': ' + mem.name + ' retirado (' + chk.reason + '), entra reserva ' + legalRes.name;
+        log.push(text);
+        if (match) {
+          if (!t.medicalSubs) t.medicalSubs = {};
+          if (!t.medicalSubs[match.id]) t.medicalSubs[match.id] = [];
+          t.medicalSubs[match.id].push({ team: team.id, outId: mem.id, inId: legalRes.id, text, totalKg: baseW + legalRes.weight, limitKg });
         }
+      } else if (!failure) {
+        failure = mem.name + ' retirado (' + chk.reason + ') sin reserva legal TWIF';
       }
     }
-    return { cleared: true, reason: null, log };
+    function bScore(r) {
+      const nf = t.nightFatigue[r.id];
+      return nf ? (nf.grip + nf.quads + nf.back) / 3 : 100;
+    }
+    if (log.length) team.totalWeight = Math.round(team.members.reduce((s, x) => s + x.weight, 0) * 10) / 10;
+    return { cleared: !failure, reason: failure, log };
   }
 
   function getTourneyInitialState(t, match) {
     ensureTourneyNightState(t);
+    const prepared = (prof) => {
+      if (!prof) return null;
+      const nf = t.nightFatigue[prof.id] || null;
+      const susp = CAR.getActiveSuspension(state.medSusp, prof.name);
+      if (!susp) return nf;
+      // Vendaje y tratamiento: el tirador puede continuar con lesiones leves o moderadas, pero pierde algo de energía.
+      const base = nf || { grip: 100, quads: 100, back: 100, palmWear: 0, roundsPlayed: 0 };
+      return Object.assign({}, base, {
+        grip: Math.max(0, base.grip - 5), quads: Math.max(0, base.quads - 4), back: Math.max(0, base.back - 4)
+      });
+    };
     if (t.teamMode && t.teamMap) {
       const tA = t.teamMap[match.a], tB = t.teamMap[match.b];
+      const byId = {};
+      [tA, tB].forEach((tm) => {
+        if (!tm) return;
+        tm.members.concat(tm.reserves || []).forEach((m) => {
+          const v = prepared(m);
+          if (v) byId[m.id] = v;
+        });
+      });
       return {
-        membersA: (tA && tA.members || []).map((m) => t.nightFatigue[m.id] || null),
-        membersB: (tB && tB.members || []).map((m) => t.nightFatigue[m.id] || null)
+        byId,
+        membersA: (tA && tA.members || []).map(prepared),
+        membersB: (tB && tB.members || []).map(prepared)
       };
     }
-    return { a: t.nightFatigue[match.a] || null, b: t.nightFatigue[match.b] || null };
+    return { a: prepared(findProfileById(match.a)), b: prepared(findProfileById(match.b)) };
   }
 
   async function resolveTourneyWalkoverIfNeeded(t, next) {
     ensureTourneyNightState(t);
+    let cA, cB;
     if (t.teamMode && t.teamMap) {
       const tA = t.teamMap[next.a], tB = t.teamMap[next.b];
       if (!tA || !tB) return false;
-      const cA = checkTeamPreMatchMedical(t, tA);
-      const cB = checkTeamPreMatchMedical(t, tB);
-      if (!cA.cleared || !cB.cleared) {
-        const winSide = !cA.cleared && cB.cleared ? 1 : (cA.cleared && !cB.cleared ? 0 : 0);
-        const reason = !cA.cleared ? cA.reason : cB.reason;
-        t.walkovers[next.id] = { winnerSide: winSide, reason };
-        TRN.recordResult(t, next.id, winSide, [0, 0], 'W.O. · Retirada médica');
-        await saveMetaAll();
-        return true;
-      }
-      return false;
+      cA = checkTeamPreMatchMedical(t, tA, next);
+      cB = checkTeamPreMatchMedical(t, tB, next);
+      const logs = cA.log.concat(cB.log);
+      if (logs.length && $('#tourney-msg')) $('#tourney-msg').textContent = logs.join(' · ');
+    } else {
+      const pA = findProfileById(next.a), pB = findProfileById(next.b);
+      if (!pA || !pB) return false;
+      cA = tourneyMedicalCheck(t, pA, next);
+      cB = tourneyMedicalCheck(t, pB, next);
+      if (!cA.cleared) cA = Object.assign({}, cA, { reason: pA.name + ': ' + cA.reason });
+      if (!cB.cleared) cB = Object.assign({}, cB, { reason: pB.name + ': ' + cB.reason });
     }
-    const pA = findProfileById(next.a), pB = findProfileById(next.b);
-    if (!pA || !pB) return false;
-    const cA = ENG.preMatchMedicalCheck(pA, t.nightFatigue[next.a], CAR.getActiveSuspension(state.medSusp, pA.name));
-    const cB = ENG.preMatchMedicalCheck(pB, t.nightFatigue[next.b], CAR.getActiveSuspension(state.medSusp, pB.name));
+    // La retirada programada se aplica al cruce revisado; después vuelve a evaluarse al tirador.
+    if (!t.teamMode) {
+      [next.a, next.b].forEach((id, side) => {
+        const nf = t.nightFatigue[id];
+        if (nf && (side === 0 ? !cA.cleared : !cB.cleared)) { nf.withdrawReason = null; nf.finalWithdraw = false; }
+      });
+    } else if (t.teamMap) {
+      [next.a, next.b].forEach((id) => {
+        const tm = t.teamMap[id];
+        tm.members.concat(tm.reserves || []).forEach((m) => {
+          const nf = t.nightFatigue[m.id];
+          if (nf) { nf.withdrawReason = null; nf.finalWithdraw = false; }
+        });
+      });
+    }
+    if (!t.previousInjuriesReviewed) t.previousInjuriesReviewed = {};
+    const reviewed = t.teamMode && t.teamMap
+      ? [t.teamMap[next.a], t.teamMap[next.b]].flatMap((tm) => tm.members.concat(tm.reserves || [])).map((m) => m.id)
+      : [next.a, next.b];
+    reviewed.forEach((id) => { t.previousInjuriesReviewed[id] = true; });
+
     if (!cA.cleared || !cB.cleared) {
-      const winSide = !cA.cleared && cB.cleared ? 1 : (cA.cleared && !cB.cleared ? 0 : 0);
-      const reason = !cA.cleared ? (pA.name + ': ' + cA.reason) : (pB.name + ': ' + cB.reason);
+      const both = !cA.cleared && !cB.cleared;
+      let winSide = !cA.cleared && cB.cleared ? 1 : 0;
+      if (both) {
+        // Si ambos quedan retirados, avanza el competidor con mejor estado físico disponible.
+        const score = (id) => {
+          if (t.teamMode && t.teamMap) {
+            const ms = t.teamMap[id].members;
+            return ms.reduce((s, m) => { const f = t.nightFatigue[m.id]; return s + (f ? (f.grip + f.quads + f.back) / 3 : 100); }, 0) / Math.max(1, ms.length);
+          }
+          const f = t.nightFatigue[id];
+          return f ? (f.grip + f.quads + f.back) / 3 : 100;
+        };
+        winSide = score(next.b) > score(next.a) ? 1 : 0;
+      }
+      const reason = both ? (cA.reason + ' / ' + cB.reason) : (!cA.cleared ? cA.reason : cB.reason);
       t.walkovers[next.id] = { winnerSide: winSide, reason };
       TRN.recordResult(t, next.id, winSide, [0, 0], 'W.O. · Retirada médica');
       await saveMetaAll();
@@ -1104,10 +1265,12 @@
       const nA = TRN.nameOf(t, m.a), nB = TRN.nameOf(t, m.b);
       const wo = t.walkovers && t.walkovers[m.id];
       const woHtml = wo ? ('<span class="wo-badge" title="' + esc(wo.reason) + '">🚑 W.O. médica</span>') : '';
+      const medSubs = t.medicalSubs && t.medicalSubs[m.id];
       return '<div class="m-card ' + (isPlay ? 'playable' : (m.winner ? 'done' : '')) + '">' +
         '<div class="m-lbl"><span>' + esc(m.label) + woHtml + '</span><span>' + (wo ? 'W.O.' : ('Bo' + m.bestOf)) + '</span></div>' +
         '<div class="m-slot ' + (m.winner && m.winner === m.a ? 'win' : '') + '"><span>🔴 ' + esc(nA) + formatNightChip(t, m.a) + '</span><b>' + (wo ? (m.winner === m.a ? 'W.O.' : 'RET') : (m.scores ? m.scores[0] : '')) + '</b></div>' +
         '<div class="m-slot ' + (m.winner && m.winner === m.b ? 'win' : '') + '"><span>🔵 ' + esc(nB) + formatNightChip(t, m.b) + '</span><b>' + (wo ? (m.winner === m.b ? 'W.O.' : 'RET') : (m.scores ? m.scores[1] : '')) + '</b></div>' +
+        (medSubs ? '<div class="small-txt muted" data-medical-sub="1">' + medSubs.map((x) => esc(x.text)).join('<br>') + '</div>' : '') +
       '</div>';
     }).join('') + '</div>';
     $('#tourney-bracket').innerHTML = html;
@@ -1367,7 +1530,7 @@
         const bo = Number($('#t-bestof').value) || 3;
         const usedIds = new Set(teams.flatMap((tm) => tm.members.map((m) => m.id)));
         const spareRes = pool.filter((p) => !usedIds.has(p.id));
-        teams.forEach((tm, idx) => { tm.reserves = spareRes[idx] ? [spareRes[idx]] : []; tm.coachQuality = 7; });
+        assignTourneyReserves(teams, spareRes, tSize);
         state.tourney = TRN.create(teams, {
           format: $('#t-format').value, division: div, surface: $('#t-surface').value, weather: $('#t-weather').value,
           ropeType: ($('#t-rope') && $('#t-rope').value) || 'natural',

@@ -361,3 +361,7 @@ table.tbl th { color: var(--muted); font-size: 11.5px; text-transform: uppercase
 .align-pill { background: rgba(30, 64, 175, 0.28); border: 1px solid rgba(96, 165, 250, 0.45); color: #bfdbfe; }
 .night-fat-chip { display: inline-block; margin-left: 4px; padding: 1px 5px; border-radius: 4px; font-size: 10.5px; font-weight: 700; background: rgba(180, 83, 9, 0.28); border: 1px solid rgba(251, 191, 36, 0.45); color: #fde68a; }
 .wo-badge { display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 4px; font-size: 10.5px; font-weight: 800; background: rgba(153, 27, 27, 0.35); border: 1px solid rgba(248, 113, 113, 0.55); color: #fecaca; }
+
+.live-subs { margin: 0 0 8px; padding: 8px 12px; border-radius: 8px; background: rgba(6, 78, 59, 0.35); border: 1px solid rgba(52, 211, 153, 0.45); color: #d1fae5; font-size: 12.5px; line-height: 1.55; }
+.live-subs [data-sub="blocked"] { color: #fecaca; }
+#tourney-faceoff:empty { display: none; }

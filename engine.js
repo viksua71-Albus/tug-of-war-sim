@@ -1,4 +1,4 @@
-/* Sogatira Sim v1.6 (1v1 & Equipos 2v2/4v4/8v8 TWIF) — Motor biomecánico real de Sogatira 1v1 (Tug of War).
+/* Sogatira Sim v1.6.1 (1v1 & Equipos 2v2/4v4/8v8 TWIF) — Motor biomecánico real de Sogatira 1v1 (Tug of War).
    Incluye:
    - Protocolo oficial de salida arbitral con salidas en falso e impulso de reacción
    - Clima/terreno real (Seco / Lluvia / Barro intenso)
@@ -105,28 +105,87 @@
   }
 
   function recoverNightFatigue(prev) {
-    if (!prev) return { grip: 100, quads: 100, back: 100, palmWear: 0, roundsPlayed: 0 };
+    if (!prev) return { nightModel: 2, grip: 100, quads: 100, back: 100, palmWear: 0, roundsPlayed: 0 };
+    const rounds = Math.max(1, prev.roundsPlayed || 1);
+    const wet = prev.weather === 'mud' ? (prev.ropeType === 'synthetic' ? 3 : 5)
+      : (prev.weather === 'rain' ? (prev.ropeType === 'synthetic' ? 2 : 3) : 0);
+    const injuries = prev.medical && Array.isArray(prev.medical.injuries) ? prev.medical.injuries : [];
+    let keep = 1, cause = null, top = 0;
+    for (const inj of injuries) {
+      let risk = 0;
+      if (inj.severity === 'grave') risk = 0.085;
+      else if (inj.zone === 'palm' && inj.severity === 'moderada') risk = (prev.palmWear || 0) >= 85 ? 0.035 : 0.015;
+      else if (inj.severity === 'moderada') risk = /calambre|tirón/i.test(inj.name || '') ? 0.07 : 0.018;
+      else if ((inj.zone === 'quad' || inj.zone === 'lumbar') && /calambre|tirón/i.test(inj.name || '')) risk = 0.025;
+      keep *= (1 - risk);
+      if (risk > top) { top = risk; cause = inj.name; }
+    }
+    const endAvg = ((prev.grip != null ? prev.grip : 100) + (prev.quads != null ? prev.quads : 100) + (prev.back != null ? prev.back : 100)) / 3;
+    if (prev.medical && endAvg < 25) {
+      const risk = 0.006;
+      keep *= (1 - risk);
+      if (risk > top) { top = risk; cause = 'Agotamiento muscular extremo tras el cruce'; }
+    }
+    const weatherRisk = prev.weather === 'mud' ? (prev.ropeType === 'synthetic' ? 1.55 : 2.0)
+      : (prev.weather === 'rain' ? (prev.ropeType === 'synthetic' ? 1.30 : 1.55) : 1);
+    const badWeather = weatherRisk > 1 && prev.medical;
+    if (badWeather && !cause) cause = prev.weather === 'mud' ? 'Sobrecarga muscular severa por competir en barro' : 'Sobrecarga muscular severa bajo la lluvia';
+    let risk = (1 - keep) * weatherRisk + (badWeather ? (prev.weather === 'mud' ? 0.025 : 0.015) * (prev.ropeType === 'synthetic' ? 0.8 : 1) : 0);
+    // Los equipos comparten el esfuerzo; cada integrante tiene menos probabilidad de una retirada individual total.
+    if (prev.teamSize > 1) risk *= Math.min(1, 1.4 / prev.teamSize);
+    const scale = typeof prev.riskScale === 'number' ? prev.riskScale : 1.15;
+    risk *= scale;
+    let h = 2166136261;
+    const seed = String(prev.seed || '') ;
+    for (let i = 0; i < seed.length; i++) { h ^= seed.charCodeAt(i); h = Math.imul(h, 16777619); }
+    h ^= h >>> 13; h = Math.imul(h, 0x5bd1e995); h ^= h >>> 15;
+    const roll = (h >>> 0) / 4294967296;
+    // Para la Gran Final se realiza un descanso y tratamiento médico ampliado; solo retira el caso más incapacitante.
+    const withdraw = !!prev.medical && roll < risk;
+    const rec = (value, amount, offset) => {
+      const v = value != null ? Number(value) : 100;
+      const ceiling = Math.max(58, 87 + offset - Math.min(20, (rounds - 1) * 4) - wet);
+      const recovered = v + (100 - v) * amount;
+      return Math.round(clamp(Math.min(recovered, ceiling), 0, 100));
+    };
     return {
-      grip: Math.round(clamp((prev.grip != null ? prev.grip : 100) + 34, 38, 86)),
-      quads: Math.round(clamp((prev.quads != null ? prev.quads : 100) + 34, 38, 86)),
-      back: Math.round(clamp((prev.back != null ? prev.back : 100) + 32, 38, 86)),
-      palmWear: Math.round(clamp((prev.palmWear || 0) * 0.75, 0, 95)),
-      roundsPlayed: prev.roundsPlayed || 0
+      nightModel: 2,
+      grip: rec(prev.grip, 0.72, -3),
+      quads: rec(prev.quads, 0.74, 0),
+      back: rec(prev.back, 0.75, 0),
+      palmWear: Math.round(clamp((prev.palmWear || 0) * (prev.weather === 'mud' ? 0.48 : prev.weather === 'rain' ? 0.44 : 0.38) + Math.min(12, (rounds - 1) * 3), 0, 90)),
+      roundsPlayed: prev.roundsPlayed || 0,
+      withdrawReason: withdraw ? cause : null,
+      finalWithdraw: withdraw && (roll < risk * 0.08)
     };
   }
 
-  function preMatchMedicalCheck(prof, nightSt, activeSusp) {
+  function preMatchMedicalCheck(prof, nightSt, activeSusp, context) {
+    const cx = context || {};
+    // Las bajas previas al torneo siguen impidiendo competir mientras estén activas.
+    // Las lesiones originadas durante la misma noche las reevalúa el médico entre cruces.
     if (activeSusp && activeSusp.remMs > 0) {
-      return { fit: false, cleared: false, reason: 'Baja médica activa (' + activeSusp.reason + ')' };
+      const duringNight = cx.createdTs && activeSusp.issuedTs && activeSusp.issuedTs >= cx.createdTs;
+      const treated = duringNight || (nightSt && nightSt.nightModel === 2);
+      const grave = /Tirón fibrilar|Tirón lumbar|Pinzamiento lumbar agudo|Microrrotura fibrilar/i.test(activeSusp.reason || '');
+      // Una baja previa moderada permite competir con vendaje; una grave impide entrar en un torneo nuevo.
+      if (!treated && (cx.createdTs == null || grave) && !(cx.previousInjuryReviewed)) {
+        return { fit: false, cleared: false, reason: 'Baja médica activa (' + activeSusp.reason + ')' };
+      }
     }
     const dmg = (prof && prof.career && prof.career.damage) ? prof.career.damage : 0;
-    if (dmg >= 72) return { fit: false, cleared: false, reason: 'Daño acumulado crítico (' + Math.round(dmg) + '%)' };
+    // El daño acumulado reduce la reserva física; solo provoca retirada directa antes de disputar el primer cruce.
+    if (dmg >= 90 && !nightSt) return { fit: false, cleared: false, reason: 'Daño acumulado crítico (' + Math.round(dmg) + '%)' };
     if (nightSt) {
-      const avg = ((nightSt.grip || 100) + (nightSt.quads || 100) + (nightSt.back || 100)) / 3;
-      if ((nightSt.palmWear || 0) >= 82 && avg < 48) {
-        return { fit: false, cleared: false, reason: 'Abrasión palmar severa en la velada (' + Math.round(nightSt.palmWear) + '%)' };
+      const num = (v, d) => v != null && Number.isFinite(Number(v)) ? Number(v) : d;
+      const avg = (num(nightSt.grip, 100) + num(nightSt.quads, 100) + num(nightSt.back, 100)) / 3;
+      if (num(nightSt.palmWear, 0) >= 90 && avg < 40) {
+        return { fit: false, cleared: false, reason: 'Abrasión palmar muy severa en la velada (' + Math.round(nightSt.palmWear) + '%)' };
       }
-      if (avg < 36) return { fit: false, cleared: false, reason: 'Agotamiento muscular extremo en el torneo (' + Math.round(avg) + '%)' };
+      if (avg < 28) return { fit: false, cleared: false, reason: 'Agotamiento muscular extremo en el torneo (' + Math.round(avg) + '%)' };
+      if (nightSt.withdrawReason && (!cx.grandFinal || nightSt.finalWithdraw)) {
+        return { fit: false, cleared: false, reason: nightSt.withdrawReason };
+      }
     }
     return { fit: true, cleared: true, reason: null };
   }
@@ -1076,6 +1135,9 @@
         fatB.grip = clamp(Math.max(fatB.grip + 22, freshB - 4), 25, freshB);
         fatB.quads = clamp(Math.max(fatB.quads + 24, freshB - 3), 25, freshB);
         fatB.back = clamp(Math.max(fatB.back + 20, freshB - 4), 25, freshB);
+        [[fatA, initA], [fatB, initB]].forEach(([fat, init]) => {
+          if (init) ['grip', 'quads', 'back'].forEach((k) => { fat[k] = Math.min(fat[k], clamp(init[k] + 5, 25, 100)); });
+        });
 
         // Si hay cambio de lado, el terreno ya castigado se espeja entre ambos competidores
         if (opts.switchSides) {
@@ -1684,6 +1746,7 @@
         prof: p, anth: t.anthros[i],
         dmg: p.career && p.career.damage ? clamp(p.career.damage * 0.0025, 0, 0.18) : 0,
         fat: nSt ? { grip: nSt.grip, quads: nSt.quads, back: nSt.back } : { grip: 100, quads: 100, back: 100 },
+        nightCap: nSt ? { grip: nSt.grip, quads: nSt.quads, back: nSt.back } : null,
         palm: nSt ? (nSt.palmWear || 0) : 0,
         balance: 100, posture: 'standing', falls: 0, ropeLocks: 0,
         cramp: null, crampTimer: 0, cramps: []
@@ -1692,6 +1755,7 @@
     const availResA = (tA.reserves || []).slice();
     const availResB = (tB.reserves || []).slice();
     const substitutions = [];
+    const removedMembers = [];
     const mStateA = mkMemberState(tA);
     const mStateB = mkMemberState(tB);
     let freshA = 100, freshB = 100;
@@ -1710,6 +1774,7 @@
           m.fat.grip = clamp(Math.max(m.fat.grip + 22, fr - 4), 25, fr);
           m.fat.quads = clamp(Math.max(m.fat.quads + 24, fr - 3), 25, fr);
           m.fat.back = clamp(Math.max(m.fat.back + 20, fr - 4), 25, fr);
+          if (m.nightCap) ['grip', 'quads', 'back'].forEach((k) => { m.fat[k] = Math.min(m.fat[k], Math.max(25, m.nightCap[k] + 5)); });
           m.posture = 'standing'; m.balance = 100; m.cramp = null; m.crampTimer = 0;
         });
         recTeam(mStateA, freshA); recTeam(mStateB, freshB);
@@ -1724,15 +1789,23 @@
             if (sc < worstScore) { worstScore = sc; worstIdx = i; }
           }
           if (worstIdx < 0) return;
-          const outM = ms[worstIdx];
-          const avgOut = (outM.fat.grip + outM.fat.quads + outM.fat.back) / 3;
-          const needsSub = avgOut < 78 || outM.cramps.length > 0 || outM.falls >= 1;
-          if (!needsSub) return;
           const curTotalKg = ms.reduce((s, x) => s + x.prof.weight, 0);
+          const scoreOf = (x) => (x.fat.grip + x.fat.quads + x.fat.back) / 3 - x.cramps.length * 35 - x.falls * 12;
+          const candidates = ms.map((x, i) => i).filter((i) => {
+            const x = ms[i];
+            const av = (x.fat.grip + x.fat.quads + x.fat.back) / 3;
+            return av < 82 || x.palm >= 65 || x.cramps.length > 0 || x.falls >= 1;
+          }).sort((i, j) => scoreOf(ms[i]) - scoreOf(ms[j]));
+          if (!candidates.length) return;
           for (let rIdx = 0; rIdx < availRes.length; rIdx++) {
             const resP = availRes[rIdx];
+            // Si el más castigado no admite el cambio por peso, probar con otro tirador cansado sin superar el límite TWIF.
+            const legalIdx = candidates.find((i) => round1(curTotalKg - ms[i].prof.weight + resP.weight) <= teamSum.twifLimitKg);
+            const targetIdx = legalIdx != null ? legalIdx : candidates[0];
+            const outM = ms[targetIdx];
             const newTotalKg = round1(curTotalKg - outM.prof.weight + resP.weight);
             if (newTotalKg > teamSum.twifLimitKg) {
+              if (substitutions.some((x) => x.blocked && x.side === side && x.inName === resP.name)) continue;
               substitutions.push({
                 pullNum, side, team: teamSum.name, blocked: true,
                 inName: resP.name, outName: outM.prof.name, newTotalKg, limitKg: teamSum.twifLimitKg,
@@ -1741,10 +1814,13 @@
               continue;
             }
             availRes.splice(rIdx, 1);
-            ms[worstIdx] = {
+            removedMembers.push({ side, state: outM });
+            const rn = initMap[resP.id];
+            ms[targetIdx] = {
               prof: resP, anth: anthro(resP, surf.id),
               dmg: resP.career && resP.career.damage ? clamp(resP.career.damage * 0.0025, 0, 0.18) : 0,
-              fat: { grip: 100, quads: 100, back: 100 }, palm: 0,
+              fat: rn ? { grip: rn.grip, quads: rn.quads, back: rn.back } : { grip: 100, quads: 100, back: 100 },
+              palm: rn ? (rn.palmWear || 0) : 0,
               balance: 100, posture: 'standing', falls: 0, ropeLocks: 0,
               cramp: null, crampTimer: 0, cramps: []
             };
@@ -1807,7 +1883,8 @@
         finalMembersB: mStateB.map((m) => ({ id: m.prof.id, grip: Math.round(m.fat.grip), quads: Math.round(m.fat.quads), back: Math.round(m.fat.back), palmWear: Math.round(m.palm) })),
         timeLimit90: !!opts.timeLimit90, bestOf: opts.bestOf
       },
-      teamMedical: [medListA, medListB]
+      teamMedical: [medListA, medListB],
+      removedMembers: removedMembers.map((x) => ({ side: x.side, id: x.state.prof.id, grip: Math.round(x.state.fat.grip), quads: Math.round(x.state.fat.quads), back: Math.round(x.state.fat.back), palmWear: Math.round(x.state.palm) }))
     };
   }
 
