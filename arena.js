@@ -439,38 +439,59 @@
     return out;
   }
 
+  function coachBadge(side, order) {
+    if (!order) return '';
+    const x = side === 0 ? 18 : 736;
+    const good = order.good !== false;
+    const bg = good ? (side === 0 ? 'rgba(127,29,29,0.95)' : 'rgba(12,74,110,0.95)') : 'rgba(120,53,15,0.96)';
+    const bd = good ? (side === 0 ? '#f87171' : '#38bdf8') : '#fbbf24';
+    const lbl = (good ? '' : '⚠️ ') + (order.label || '🗣️ ORDEN');
+    return '<g class="coach-badge" data-coach-' + (side === 0 ? 'a' : 'b') + '="' + esc(order.id || 'call') + '">' +
+      '<rect x="' + x + '" y="118" width="246" height="24" rx="7" fill="' + bg + '" stroke="' + bd + '" stroke-width="1.3"/>' +
+      '<text x="' + (x + 123) + '" y="134" text-anchor="middle" fill="#fefce8" font-size="11" font-weight="800">' + esc(lbl.slice(0, 32)) + '</text></g>';
+  }
+
   function drawTeamLine(members, side, frontX, spacing, scale, ropeY, leanDeg, isLosing, isWinner, tactic, forceKgf) {
     if (!members || !members.length) return '';
     const n = members.length;
     let out = '<g class="team-line" data-team-side="' + side + '" data-team-size="' + n + '">';
+    const gripPts = [];
     for (let i = n - 1; i >= 0; i--) {
       const m = members[i];
       const isAnchor = i === n - 1;
       const hx = side === 0 ? clamp(frontX - i * spacing, 38, 465) : clamp(frontX + i * spacing, 535, 962);
-      const yOff = (i % 2 === 0 ? 0 : -2);
+      const hCm = m.height || 180;
+      const hRel = clamp((hCm - 180) * 0.48, -14, 14);
+      const mScale = scale * clamp(1 + (hCm - 180) * 0.0048, 0.88, 1.12);
+      const gripY = ropeY - hRel;
+      gripPts.push({ x: hx, y: gripY });
       const cfg = {
-        prof: { name: m.name, height: m.height || 180, weight: m.weight || 85, skin: m.skin != null ? m.skin : (i % 4), sex: m.sex || 'M' },
-        side, hipX: hx, ropeY: ropeY + yOff,
+        prof: { name: m.name, height: hCm, weight: m.weight || 85, skin: m.skin != null ? m.skin : (i % 4), sex: m.sex || 'M' },
+        side, hipX: hx, ropeY: gripY,
         leanDeg: m.posture === 'fallen' ? (side === 0 ? -64 : 64) : (m.posture === 'stumbling' ? (side === 0 ? -38 : 38) : leanDeg),
         isLosing, isWinner, tactic, forceKgf: forceKgf / n
       };
-      // Escalar limpiamente alrededor de (hx, 335) para mantener los pies siempre en el suelo groundY=335
-      out += '<g transform="translate(' + hx.toFixed(1) + ',335) scale(' + scale.toFixed(2) + ') translate(' + (-hx).toFixed(1) + ',-335)">' +
+      // Escalar limpiamente alrededor de (hx, 335) según altura real para mantener pies en el suelo y reflejar altura de agarre
+      out += '<g data-puller-h="' + Math.round(hCm) + '" transform="translate(' + hx.toFixed(1) + ',335) scale(' + mScale.toFixed(3) + ') translate(' + (-hx).toFixed(1) + ',-335)">' +
         pickPose(m.posture || 'standing', cfg) + '</g>';
       // Cuerda por el hombro y distintivo ⚓ para el Ancla oficial TWIF
       if (isAnchor) {
         const ax = side === 0 ? hx - 8 : hx + 8;
-        const ay = ropeY - 22 * scale;
-        out += '<path d="M ' + (side === 0 ? hx + 10 : hx - 10).toFixed(1) + ' ' + ropeY + ' Q ' + ax.toFixed(1) + ' ' + (ay + 12).toFixed(1) + ' ' + (side === 0 ? hx - 14 : hx + 14).toFixed(1) + ' ' + (ropeY + 6) + '" fill="none" stroke="#f59e0b" stroke-width="4" stroke-linecap="round" opacity="0.9"/>' +
-          '<g class="anchor-tag" data-anchor="' + side + '"><rect x="' + (hx - 14).toFixed(1) + '" y="' + (ropeY - 96 * scale - 18).toFixed(1) + '" width="28" height="17" rx="5" fill="rgba(120,53,15,0.95)" stroke="#facc15" stroke-width="1.2"/>' +
-          '<text x="' + hx.toFixed(1) + '" y="' + (ropeY - 96 * scale - 6).toFixed(1) + '" text-anchor="middle" fill="#fef08a" font-size="10.5" font-weight="900">⚓</text></g>';
+        const ay = gripY - 22 * mScale;
+        out += '<path d="M ' + (side === 0 ? hx + 10 : hx - 10).toFixed(1) + ' ' + gripY.toFixed(1) + ' Q ' + ax.toFixed(1) + ' ' + (ay + 12).toFixed(1) + ' ' + (side === 0 ? hx - 14 : hx + 14).toFixed(1) + ' ' + (gripY + 6).toFixed(1) + '" fill="none" stroke="#f59e0b" stroke-width="4" stroke-linecap="round" opacity="0.9"/>' +
+          '<g class="anchor-tag" data-anchor="' + side + '"><rect x="' + (hx - 14).toFixed(1) + '" y="' + (gripY - 96 * mScale - 18).toFixed(1) + '" width="28" height="17" rx="5" fill="rgba(120,53,15,0.95)" stroke="#facc15" stroke-width="1.2"/>' +
+          '<text x="' + hx.toFixed(1) + '" y="' + (gripY - 96 * mScale - 6).toFixed(1) + '" text-anchor="middle" fill="#fef08a" font-size="10.5" font-weight="900">⚓</text></g>';
       }
       // Marcador individual de calambre o caída en el bloque
       if (m.cramp) {
-        out += '<text x="' + hx.toFixed(1) + '" y="' + (ropeY - 75 * scale).toFixed(1) + '" text-anchor="middle" fill="#fb923c" font-size="13" font-weight="900">⚡</text>';
+        out += '<text x="' + hx.toFixed(1) + '" y="' + (gripY - 75 * mScale).toFixed(1) + '" text-anchor="middle" fill="#fb923c" font-size="13" font-weight="900">⚡</text>';
       } else if (m.posture === 'fallen') {
-        out += '<text x="' + hx.toFixed(1) + '" y="' + (ropeY - 30 * scale).toFixed(1) + '" text-anchor="middle" fill="#f87171" font-size="12" font-weight="900">💥</text>';
+        out += '<text x="' + hx.toFixed(1) + '" y="' + (gripY - 30 * mScale).toFixed(1) + '" text-anchor="middle" fill="#f87171" font-size="12" font-weight="900">💥</text>';
       }
+    }
+    if (gripPts.length >= 2) {
+      const poly = gripPts.map((p) => p.x.toFixed(1) + ',' + p.y.toFixed(1)).join(' ');
+      out += '<polyline data-rope-align="' + side + '" points="' + poly + '" fill="none" stroke="#fde047" stroke-width="2" stroke-dasharray="4 4" opacity="0.52"/>';
     }
     return out + '</g>';
   }
@@ -516,6 +537,10 @@
     const syncA = s.syncA != null ? Math.round(Number(s.syncA)) : null;
     const syncB = s.syncB != null ? Math.round(Number(s.syncB)) : null;
     const teamWeightA = s.teamWeightA || null, teamWeightB = s.teamWeightB || null;
+    const ropeType = s.ropeType || 'natural';
+    const coachOrderA = s.coachOrderA || null, coachOrderB = s.coachOrderB || null;
+    const alignmentA = s.alignmentA != null ? Math.round(Number(s.alignmentA)) : null;
+    const alignmentB = s.alignmentB != null ? Math.round(Number(s.alignmentB)) : null;
 
     const groundY = 335, ropeY = 248;
     const flagX = 500 + pos * 80;
@@ -587,12 +612,12 @@
       '<defs>' +
       '<linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#0b1120"/><stop offset="70%" stop-color="#111a2e"/><stop offset="100%" stop-color="#172033"/></linearGradient>' +
       '<linearGradient id="groundGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="' + surface.groundTop + '"/><stop offset="100%" stop-color="' + surface.groundBot + '"/></linearGradient>' +
-      '<linearGradient id="ropeGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f59e0b"/><stop offset="50%" stop-color="#d97706"/><stop offset="100%" stop-color="#92400e"/></linearGradient>' +
+      (ropeType === 'synthetic' ? '<linearGradient id="ropeGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#93c5fd"/><stop offset="50%" stop-color="#64748b"/><stop offset="100%" stop-color="#334155"/></linearGradient>' : '<linearGradient id="ropeGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f59e0b"/><stop offset="50%" stop-color="#d97706"/><stop offset="100%" stop-color="#92400e"/></linearGradient>') +
       '</defs>' +
       '<rect x="0" y="0" width="1000" height="' + groundY + '" fill="url(#skyGrad)"/>' +
       '<ellipse cx="220" cy="70" rx="180" ry="60" fill="rgba(239,68,68,0.06)"/>' +
       '<ellipse cx="780" cy="70" rx="180" ry="60" fill="rgba(56,189,248,0.06)"/>' +
-      ((reviewActive || countdown15 != null) ? '' : '<text x="500" y="76" text-anchor="middle" fill="#94a3b8" font-size="10.5" font-weight="700" letter-spacing="2.0">' + surface.label + (weather === 'mud' ? ' · 🟤 BARRO INTENSO' : (weather === 'rain' ? ' · 🌧️ LLUVIA / MOJADO' : '')) + '</text>') +
+      ((reviewActive || countdown15 != null) ? '' : '<text x="500" y="76" text-anchor="middle" fill="#94a3b8" font-size="10.5" font-weight="700" letter-spacing="2.0">' + surface.label + (weather === 'mud' ? ' · 🟤 BARRO INTENSO' : (weather === 'rain' ? ' · 🌧️ LLUVIA / MOJADO' : '')) + (ropeType === 'synthetic' ? ' · 🧵 SINTÉTICA' : ' · 🪢 FIBRA NATURAL') + '</text>') +
       '<rect x="0" y="' + groundY + '" width="1000" height="' + (410 - groundY) + '" fill="url(#groundGrad)"/>' +
       weatherOverlay(weather, groundY) +
       drawGroundRuts(groundRuts, groundY, s.surface || 'grass') +
@@ -626,6 +651,7 @@
       ropeSlipFX(ropeSlipA, 0, hipAX, ropeY) + ropeSlipFX(ropeSlipB, 1, hipBX, ropeY) +
       uprootLabel(uprootedA, 0, hipAX) + uprootLabel(uprootedB, 1, hipBX) +
       v14EventBadges(0, hipAX, ropeLockA, scrambleA, crampA) + v14EventBadges(1, hipBX, ropeLockB, scrambleB, crampB) +
+      (teamMode ? (coachBadge(0, coachOrderA) + coachBadge(1, coachOrderB)) : '') +
       (lacticZone ? '<g class="lactic-badge" data-lactic="1"><rect x="822" y="14" width="164" height="32" rx="8" fill="rgba(153,27,27,0.95)" stroke="#fbbf24" stroke-width="1.6"/><text x="904" y="34.5" text-anchor="middle" fill="#fef3c7" font-size="12.5" font-weight="900">🔥 ZONA LÁCTICA</text></g>' : '') +
       (countdown15 != null && !reviewActive ? '<g class="timelimit-cd" data-timelimit-cd="1"><rect x="275" y="54" width="450" height="22" rx="6" fill="rgba(127,29,29,0.94)" stroke="#facc15" stroke-width="1.3"/><text x="500" y="69" text-anchor="middle" fill="#fef08a" font-size="11.5" font-weight="900">⏱️ ÚLTIMOS ' + countdown15 + ' s · DESEMPATE POR METROS</text></g>' : '') +
       (reviewActive ? '<g class="review-overlay" data-review="1"><rect x="' + (flagX - 48) + '" y="' + (ropeY - 56) + '" width="96" height="108" rx="10" fill="none" stroke="#facc15" stroke-width="2.4" stroke-dasharray="7 4"/>' + (reviewReason ? '<rect x="280" y="54" width="440" height="22" rx="6" fill="rgba(15,23,42,0.92)" stroke="#eab308" stroke-width="1"/><text x="500" y="69" text-anchor="middle" fill="#fde047" font-size="11" font-weight="700">' + esc(reviewReason) + '</text>' : '') + '</g>' : '') +

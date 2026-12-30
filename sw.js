@@ -1,11 +1,11 @@
-/* Sogatira Sim 1v1 v1.2 — Service Worker */
-const CACHE = 'tug-of-war-sim-v1.5';
+/* Sogatira Sim v1.6 — Service Worker */
+const CACHE = 'tug-of-war-sim-v1.6';
 const ASSETS = [
-  './', './index.html', './styles.css?v=1.2',
-  './db.js?v=1.2', './engine.js?v=1.2', './arena.js?v=1.2', './faces.js?v=1.2',
-  './audio.js?v=1.2', './bulk.js?v=1.2', './countdown.js?v=1.2', './elo.js?v=1.2',
-  './career.js?v=1.2', './tourney.js?v=1.2', './hof.js?v=1.2', './profile.js?v=1.2',
-  './compare.js?v=1.2', './broadcast.js?v=1.2', './app.js?v=1.2',
+  './', './index.html', './styles.css?v=1.6',
+  './db.js?v=1.6', './engine.js?v=1.6', './arena.js?v=1.6', './faces.js?v=1.6',
+  './audio.js?v=1.6', './bulk.js?v=1.6', './countdown.js?v=1.6', './elo.js?v=1.6',
+  './career.js?v=1.6', './tourney.js?v=1.6', './hof.js?v=1.6', './profile.js?v=1.6',
+  './compare.js?v=1.6', './broadcast.js?v=1.6', './app.js?v=1.6',
   './manifest.json', './icons/icon.svg'
 ];
 self.addEventListener('install', (e) => {

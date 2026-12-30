@@ -1,4 +1,4 @@
-/* Sogatira Sim v1.5 (1v1 & Equipos 2v2/4v4/8v8 TWIF) — Motor biomecánico real de Sogatira 1v1 (Tug of War).
+/* Sogatira Sim v1.6 (1v1 & Equipos 2v2/4v4/8v8 TWIF) — Motor biomecánico real de Sogatira 1v1 (Tug of War).
    Incluye:
    - Protocolo oficial de salida arbitral con salidas en falso e impulso de reacción
    - Clima/terreno real (Seco / Lluvia / Barro intenso)
@@ -45,6 +45,91 @@
       desc: 'Fricción exigente y deslizamiento; excava huellas profundas y castiga piernas.'
     }
   };
+
+  const ROPE_TYPES = {
+    natural: {
+      id: 'natural', icon: '🪢', name: 'Fibra natural (Manila)', short: 'Fibra natural',
+      desc: 'Excelente agarre en seco, pero absorbe agua/barro y abrasa más las palmas.'
+    },
+    synthetic: {
+      id: 'synthetic', icon: '🧵', name: 'Sintética (Polipropileno)', short: 'Sintética',
+      desc: 'Más suave con las palmas y repele agua/barro; algo menos de agarre en seco.'
+    }
+  };
+
+  function ropeModifiers(ropeId, weatherId) {
+    const r = ropeId === 'synthetic' ? 'synthetic' : 'natural';
+    const w = weatherId || 'dry';
+    if (r === 'natural') {
+      if (w === 'mud')  return { id: r, gripMul: 0.90, slipMul: 1.30, palmMul: 1.38, dragWeightMul: 1.12 };
+      if (w === 'rain') return { id: r, gripMul: 0.94, slipMul: 1.18, palmMul: 1.30, dragWeightMul: 1.07 };
+      return { id: r, gripMul: 1.00, slipMul: 1.00, palmMul: 1.00, dragWeightMul: 1.00 };
+    }
+    // synthetic: repele humedad y cuida palmas
+    if (w === 'mud')  return { id: r, gripMul: 0.99, slipMul: 0.80, palmMul: 0.82, dragWeightMul: 1.00 };
+    if (w === 'rain') return { id: r, gripMul: 1.00, slipMul: 0.86, palmMul: 0.80, dragWeightMul: 1.00 };
+    return { id: r, gripMul: 0.96, slipMul: 1.12, palmMul: 0.78, dragWeightMul: 1.00 };
+  }
+
+  const COACH_ORDERS = {
+    hold:        { id: 'hold',        label: '🗣️ ¡AGUANTAR!',        forceMul: 0.96, resistMul: 1.08, drainMul: 0.85, syncDelta: 6 },
+    block_pull:  { id: 'block_pull',  label: '🗣️ ¡TIRAR EN BLOQUE!', forceMul: 1.11, resistMul: 1.00, drainMul: 1.18, syncDelta: 8 },
+    tempo_shift: { id: 'tempo_shift', label: '🗣️ CAMBIO DE RITMO',   forceMul: 1.06, resistMul: 1.02, drainMul: 1.08, syncDelta: 4, oppSyncHit: 10 }
+  };
+
+  function computeLineAlignment(members) {
+    const ms = Array.isArray(members) ? members : [];
+    if (ms.length <= 1) return { pct: 100, vectorMul: 1.0, leadHeight: ms[0] ? ms[0].height : 180, leadAngleOffset: 0 };
+    let totalDiff = 0, maxJump = 0;
+    for (let i = 1; i < ms.length; i++) {
+      const d = Math.abs((Number(ms[i].height) || 180) - (Number(ms[i - 1].height) || 180));
+      totalDiff += d;
+      if (d > maxJump) maxJump = d;
+    }
+    const avgJump = totalDiff / (ms.length - 1);
+    const pct = Math.round(clamp(100 - avgJump * 1.65 - Math.max(0, maxJump - 12) * 0.9, 58, 100));
+    const vectorMul = round2(0.86 + (pct / 100) * 0.18); // 0.96 a 1.04 si alineados, hasta 0.86 si muy irregulares
+    const leadHeight = Number(ms[0].height) || 180;
+    const leadAngleOffset = round1(clamp((180 - leadHeight) * 0.14, -3.5, 3.5));
+    return { pct, vectorMul, leadHeight, leadAngleOffset };
+  }
+
+  function twifLimitForTeam(totalKg, size) {
+    const s = Number(size) || 8;
+    const eq8 = s === 8 ? totalKg : (totalKg / s) * 8;
+    const tiers = [520, 560, 600, 640, 680, 720];
+    for (const lim of tiers) {
+      if (eq8 <= lim) return Math.round((lim * s) / 8);
+    }
+    return 9999; // Open / Catchweight sin techo
+  }
+
+  function recoverNightFatigue(prev) {
+    if (!prev) return { grip: 100, quads: 100, back: 100, palmWear: 0, roundsPlayed: 0 };
+    return {
+      grip: Math.round(clamp((prev.grip != null ? prev.grip : 100) + 34, 38, 86)),
+      quads: Math.round(clamp((prev.quads != null ? prev.quads : 100) + 34, 38, 86)),
+      back: Math.round(clamp((prev.back != null ? prev.back : 100) + 32, 38, 86)),
+      palmWear: Math.round(clamp((prev.palmWear || 0) * 0.75, 0, 95)),
+      roundsPlayed: prev.roundsPlayed || 0
+    };
+  }
+
+  function preMatchMedicalCheck(prof, nightSt, activeSusp) {
+    if (activeSusp && activeSusp.remMs > 0) {
+      return { fit: false, cleared: false, reason: 'Baja médica activa (' + activeSusp.reason + ')' };
+    }
+    const dmg = (prof && prof.career && prof.career.damage) ? prof.career.damage : 0;
+    if (dmg >= 72) return { fit: false, cleared: false, reason: 'Daño acumulado crítico (' + Math.round(dmg) + '%)' };
+    if (nightSt) {
+      const avg = ((nightSt.grip || 100) + (nightSt.quads || 100) + (nightSt.back || 100)) / 3;
+      if ((nightSt.palmWear || 0) >= 82 && avg < 48) {
+        return { fit: false, cleared: false, reason: 'Abrasión palmar severa en la velada (' + Math.round(nightSt.palmWear) + '%)' };
+      }
+      if (avg < 36) return { fit: false, cleared: false, reason: 'Agotamiento muscular extremo en el torneo (' + Math.round(avg) + '%)' };
+    }
+    return { fit: true, cleared: true, reason: null };
+  }
 
   const WEATHERS = {
     dry:  { id: 'dry',  name: 'Seco (condición normal)', short: 'Seco',          muMul: 1.00, slipMul: 1.00, fallMul: 1.00, rutMul: 1.00, icon: '☀️' },
@@ -228,7 +313,7 @@
     return Math.max(14, raw * (1 - carryPenalty) * (1 + (reactionBoost || 0)) * (crampMul != null ? crampMul : 1.0) * noise);
   }
 
-  function assessMedical(prof, anth, maxStrain, finalFat, pullCount, rng, falls, palmWear, matchCramps, ropeLocks) {
+  function assessMedical(prof, anth, maxStrain, finalFat, pullCount, rng, falls, palmWear, matchCramps, ropeLocks, ropeId) {
     falls = falls || 0;
     palmWear = palmWear || 0;
     matchCramps = Array.isArray(matchCramps) ? matchCramps : [];
@@ -245,7 +330,7 @@
       const sev = (lowGrip > 82 || palmWear >= 55) && rng() < 0.55 ? 'moderada' : 'leve';
       injuries.push({
         zone: 'palm',
-        name: sev === 'moderada' ? 'Abrasión palmar profunda por resbalón de cuerda' : 'Ampollas palmares por fricción',
+        name: (sev === 'moderada' ? 'Abrasión palmar profunda por resbalón de cuerda' : 'Ampollas palmares por fricción') + (ropeId === 'natural' ? ' (fibra natural)' : (ropeId === 'synthetic' ? ' (sintética)' : '')),
         severity: sev,
         days: sev === 'moderada' ? 5 + Math.floor(rng() * 4) : 0,
         damage: sev === 'moderada' ? 14 : 6
@@ -370,6 +455,7 @@
     const timeLimit90 = !!opts.timeLimit90;
     const maxSec = timeLimit90 ? 90 : 150;
     const effMu = round2(surf.mu * weather.muMul);
+    const ropeMod = ropeModifiers(opts.ropeType, weather.id);
     const styleA = anthA.style ? anthA.style.id : 'low_anchor';
     const styleB = anthB.style ? anthB.style.id : 'low_anchor';
     let pos = 0, vel = 0, t = 0;
@@ -596,13 +682,13 @@
         if (cd > 0) return false;
         const palmMul = 1 - clamp(myPalm.val, 0, 100) * 0.002;
         const wetGripMul = weather.id === 'mud' ? 0.68 : (weather.id === 'rain' ? 0.78 : 1.0);
-        const effGrip = myAnth.gripKg * (0.35 + 0.65 * (myFat.grip / 100)) * palmMul * wetGripMul;
+        const effGrip = myAnth.gripKg * (0.35 + 0.65 * (myFat.grip / 100)) * palmMul * wetGripMul * ropeMod.gripMul;
         const tensionRatio = oppF / Math.max(25, effGrip);
-        const slipChance = clamp((tensionRatio - 0.92) * 0.22 * (weather.slipMul || 1) + (myFat.grip < 38 ? 0.07 : 0), 0, 0.34);
+        const slipChance = clamp((tensionRatio - 0.92) * 0.22 * (weather.slipMul || 1) * ropeMod.slipMul + (myFat.grip < 38 ? 0.07 : 0), 0, ropeMod.slipMul > 1 ? 0.38 : 0.34);
         if ((tensionRatio > 1.02 || myFat.grip < 36) && rng() < slipChance) {
           const loss = round2(0.30 + rng() * 0.45);
           pos = clamp(pos + (side === 0 ? loss : -loss), -WIN_DIST, WIN_DIST);
-          const wearGain = Math.round(9 + rng() * 9);
+          const wearGain = Math.round((9 + rng() * 9) * ropeMod.palmMul);
           myPalm.val = clamp(myPalm.val + wearGain, 0, 100);
           myFat.grip = clamp(myFat.grip - 4.5, 5, 100);
           if (side === 0) { slipCdA = 3.2; ropeSlipsA++; } else { slipCdB = 3.2; ropeSlipsB++; }
@@ -619,7 +705,7 @@
 
       // Desgaste gradual de palma bajo tensión alta + humedad
       if (fA + fB > 130) {
-        const baseWear = (weather.id === 'dry' ? 0.22 : (weather.id === 'rain' ? 0.42 : 0.56)) * dt;
+        const baseWear = (weather.id === 'dry' ? 0.22 : (weather.id === 'rain' ? 0.42 : 0.56)) * ropeMod.palmMul * dt;
         palmA.val = clamp(palmA.val + baseWear, 0, 100);
         palmB.val = clamp(palmB.val + baseWear, 0, 100);
       }
@@ -941,7 +1027,8 @@
   function simulateMatch(rawA, rawB, options) {
     const profA = normalize(rawA);
     const profB = normalize(rawB);
-    const opts = Object.assign({ bestOf: 3, surface: 'grass', weather: 'dry', switchSides: true, timeLimit90: false, seed: null }, options || {});
+    const opts = Object.assign({ bestOf: 3, surface: 'grass', weather: 'dry', ropeType: 'natural', switchSides: true, timeLimit90: false, initialState: null, seed: null }, options || {});
+    const ropeObj = ROPE_TYPES[opts.ropeType] || ROPE_TYPES.natural;
     const surf = SURFACES[opts.surface] || SURFACES.grass;
     const weather = WEATHERS[opts.weather] || WEATHERS.dry;
     const anthA = anthro(profA, surf.id);
@@ -949,9 +1036,11 @@
     const rng = makeRng(opts.seed);
     const targetWins = Math.floor(opts.bestOf / 2) + 1;
 
-    const fatA = { grip: 100, quads: 100, back: 100 };
-    const fatB = { grip: 100, quads: 100, back: 100 };
-    const palmA = { val: 0 }, palmB = { val: 0 };
+    const initA = opts.initialState && opts.initialState.a ? opts.initialState.a : null;
+    const initB = opts.initialState && opts.initialState.b ? opts.initialState.b : null;
+    const fatA = initA ? { grip: initA.grip, quads: initA.quads, back: initA.back } : { grip: 100, quads: 100, back: 100 };
+    const fatB = initB ? { grip: initB.grip, quads: initB.quads, back: initB.back } : { grip: 100, quads: 100, back: 100 };
+    const palmA = { val: initA ? (initA.palmWear || 0) : 0 }, palmB = { val: initB ? (initB.palmWear || 0) : 0 };
     let freshA = 100, freshB = 100;
     const groundRuts = []; // Persiste entre tirones dentro del Supermatch Bo3/Bo5
 
@@ -1017,8 +1106,8 @@
     const loserName = winner === 0 ? profB.name : profA.name;
     const lastPull = pulls[pulls.length - 1];
     const fastestPull = pulls.reduce((best, p) => (!best || p.durationSec < best.durationSec ? p : best), null);
-    const medA = assessMedical(profA, anthA, peakA, fatA, pulls.length, rng, fallsA, palmA.val, matchCrampsA, ropeLocksA);
-    const medB = assessMedical(profB, anthB, peakB, fatB, pulls.length, rng, fallsB, palmB.val, matchCrampsB, ropeLocksB);
+    const medA = assessMedical(profA, anthA, peakA, fatA, pulls.length, rng, fallsA, palmA.val, matchCrampsA, ropeLocksA, ropeObj.id);
+    const medB = assessMedical(profB, anthB, peakB, fatB, pulls.length, rng, fallsB, palmB.val, matchCrampsB, ropeLocksB, ropeObj.id);
     const sweep = (scoreA === targetWins && scoreB === 0) || (scoreB === targetWins && scoreA === 0);
 
     return {
@@ -1026,7 +1115,7 @@
       ts: Date.now(), profA, profB, anthA, anthB,
       opts: {
         bestOf: opts.bestOf, surface: surf.id, surfaceName: surf.name,
-        weather: weather.id, weatherName: weather.name, effMu: round2(surf.mu * weather.muMul), switchSides: !!opts.switchSides,
+        weather: weather.id, weatherName: weather.name, ropeType: ropeObj.id, ropeName: ropeObj.short, effMu: round2(surf.mu * weather.muMul), switchSides: !!opts.switchSides,
         timeLimit90: !!opts.timeLimit90
       },
       pulls,
@@ -1042,7 +1131,9 @@
         styleA: anthA.style, styleB: anthB.style,
         pullSummaries: pulls.map((p) => ({ pullNum: p.pullNum, winner: p.winner, durationSec: p.durationSec, tag: p.pullTag, method: p.method })),
         surface: surf.id, surfaceName: surf.short,
-        weather: weather.id, weatherName: weather.short,
+        weather: weather.id, weatherName: weather.short, ropeType: ropeObj.id, ropeName: ropeObj.short,
+        finalFatA: { grip: Math.round(fatA.grip), quads: Math.round(fatA.quads), back: Math.round(fatA.back), palmWear: Math.round(palmA.val) },
+        finalFatB: { grip: Math.round(fatB.grip), quads: Math.round(fatB.quads), back: Math.round(fatB.back), palmWear: Math.round(palmB.val) },
         timeLimit90: !!opts.timeLimit90,
         bestOf: opts.bestOf
       },
@@ -1103,8 +1194,15 @@
       else if (teamB.length < s) teamB.push(scored[i].p);
       else teamA.push(scored[i].p);
     }
-    // Colocar siempre al más pesado/fuerte atrás como Ancla (último índice)
-    const sortAnchorLast = (arr) => arr.slice().sort((x, y) => (x.weight * 1.2 + x.legs * 3) - (y.weight * 1.2 + y.legs * 3));
+    // Colocar siempre al más pesado/fuerte atrás como Ancla y ordenar el resto por estatura para optimizar la alineación de cuerda
+    const sortAnchorLast = (arr) => {
+      if (arr.length <= 1) return arr.slice();
+      const byAnchor = arr.slice().sort((x, y) => (x.weight * 1.25 + x.legs * 3) - (y.weight * 1.25 + y.legs * 3));
+      const anchor = byAnchor.pop();
+      byAnchor.sort((x, y) => (x.height || 180) - (y.height || 180));
+      byAnchor.push(anchor);
+      return byAnchor;
+    };
     const mA = sortAnchorLast(teamA);
     const mB = sortAnchorLast(teamB);
     return {
@@ -1146,11 +1244,16 @@
     const totalPeakKgf = round1(anthros.reduce((s, a) => s + a.peakPullKgf, 0));
     const anchor = members.length ? members[members.length - 1] : null;
     const weightClass = classifyTeamWeight(totalWeight, members.length || 1);
+    const alignment = computeLineAlignment(members);
+    const twifLimitKg = (teamObj && teamObj.twifLimitKg) || twifLimitForTeam(totalWeight, members.length || 1);
+    const coachQuality = clamp(Math.round(Number(teamObj && teamObj.coachQuality != null ? teamObj.coachQuality : 7)), 1, 10);
+    const reserves = Array.isArray(teamObj && teamObj.reserves) ? teamObj.reserves.map((r) => normalize(r)) : [];
     return {
       id: (teamObj && teamObj.id) || 'team',
       name: (teamObj && teamObj.name) || 'Equipo',
       size: members.length,
-      members, anthros, totalWeight, avgOvr, totalPeakKgf, anchor, weightClass
+      members, anthros, totalWeight, avgOvr, totalPeakKgf, anchor, weightClass,
+      alignment, twifLimitKg, coachQuality, reserves
     };
   }
 
@@ -1159,7 +1262,12 @@
     const timeLimit90 = !!opts.timeLimit90;
     const maxSec = timeLimit90 ? 90 : 150;
     const effMu = round2(surf.mu * weather.muMul);
+    const ropeMod = ropeModifiers(opts.ropeType, weather.id);
     const size = Math.max(tA.size, tB.size);
+    const alignA = computeLineAlignment(mStateA.map((m) => m.prof));
+    const alignB = computeLineAlignment(mStateB.map((m) => m.prof));
+    let coachA = null, coachB = null, coachTimerA = 0, coachTimerB = 0, coachCdA = 1.5, coachCdB = 2.0;
+    let coachCalls = 0;
     let pos = 0, vel = 0, t = 0;
     let tacA = 'grind', tacB = 'grind';
     let cadenceA = null, cadenceB = null;
@@ -1205,6 +1313,8 @@
         ropeWhip: false, whipPhase: 0, lacticZone: false, countdown15: null,
         ropeSlipA: false, ropeSlipB: false, ropeLockA: false, ropeLockB: false,
         scrambleA: null, scrambleB: null, crampA: null, crampB: null,
+        alignmentA: alignA.pct, alignmentB: alignB.pct,
+        coachOrderA: null, coachOrderB: null, ropeType: ropeMod.id,
         burnoutA: [], burnoutB: [], startPhase: phase,
         fatA: avgFat(mStateA), fatB: avgFat(mStateB),
         membersA: snapMembers(mStateA), membersB: snapMembers(mStateB),
@@ -1276,6 +1386,39 @@
         cadenceB = pickCad(pos, fAvgB, tacB);
       }
 
+      // 3. Entrenador que marca el ritmo (órdenes automáticas con impacto real según calidad)
+      if (coachCdA > 0) coachCdA = Math.max(0, coachCdA - dt);
+      if (coachCdB > 0) coachCdB = Math.max(0, coachCdB - dt);
+      if (coachTimerA > 0) { coachTimerA = Math.max(0, coachTimerA - dt); if (coachTimerA === 0) coachA = null; }
+      if (coachTimerB > 0) { coachTimerB = Math.max(0, coachTimerB - dt); if (coachTimerB === 0) coachB = null; }
+      const maybeCoachCall = (side, myAdv, mySync, myMean, teamSum) => {
+        const cd = side === 0 ? coachCdA : coachCdB;
+        if (cd > 0 || t < 1.5) return;
+        const q = teamSum.coachQuality || 7;
+        const good = rng() < clamp(0.32 + q * 0.062, 0.35, 0.94);
+        let ordKey = 'hold';
+        if (myAdv < -1.1 && myMean > 36) ordKey = good ? 'hold' : 'block_pull';
+        else if (myAdv > 0.6 && mySync >= 72) ordKey = good ? 'block_pull' : 'hold';
+        else ordKey = good ? 'tempo_shift' : 'block_pull';
+        const ord = COACH_ORDERS[ordKey];
+        const obj = { id: ord.id, label: ord.label, good };
+        coachCalls++;
+        if (side === 0) { coachA = obj; coachTimerA = 3.2; coachCdA = 7.0; }
+        else { coachB = obj; coachTimerB = 3.2; coachCdB = 7.0; }
+        if (good) {
+          if (side === 0) { syncA = clamp(syncA + ord.syncDelta, 30, 100); if (ord.oppSyncHit) syncB = clamp(syncB - ord.oppSyncHit, 28, 100); }
+          else { syncB = clamp(syncB + ord.syncDelta, 30, 100); if (ord.oppSyncHit) syncA = clamp(syncA - ord.oppSyncHit, 28, 100); }
+          const msg = ord.label + ' · Entrenador de ' + teamSum.name + ' (calidad ' + q + '/10)';
+          events.push({ t, type: 'coach', side, order: ord.id, good: true, text: msg }); evts.push(msg);
+        } else {
+          if (side === 0) syncA = clamp(syncA - 12, 28, 100); else syncB = clamp(syncB - 12, 28, 100);
+          const msg = '⚠️ Orden descompasada (' + ord.label + ') del entrenador de ' + teamSum.name + ' (−12% sync)';
+          events.push({ t, type: 'coach', side, order: ord.id, good: false, text: msg }); evts.push(msg);
+        }
+      };
+      maybeCoachCall(0, -pos, syncA, teamMeanA, tA);
+      maybeCoachCall(1, pos, syncB, teamMeanB, tB);
+
       // Huella colectiva reforzada por el rol de Ancla
       const updateTeamRut = (side, rut, teamSum, oppCad) => {
         if (surf.deformable <= 0) return 1.0;
@@ -1303,8 +1446,8 @@
       const rutMuB = updateTeamRut(1, rutB, tB, cadenceA);
 
       // Ángulo colectivo de inclinación
-      const calcTeamAngle = (tac, oppDrop, fAvg) => {
-        let ang = (tac === 'anchor' ? 27 : (tac === 'grind' ? 34 : 40)) - 2.0;
+      const calcTeamAngle = (tac, oppDrop, fAvg, align) => {
+        let ang = (tac === 'anchor' ? 27 : (tac === 'grind' ? 34 : 40)) - 2.0 - (align ? align.leadAngleOffset : 0);
         if (weather.id === 'mud') ang -= 2.4;
         else if (weather.id === 'rain') ang -= 1.3;
         if (oppDrop > 20 * size) ang -= 4.2;
@@ -1315,9 +1458,11 @@
 
       // Fuerza agregada miembro a miembro + Rol de Ancla + Sincronización colectiva
       const sideBias = opts.switchSides && (pullNum % 2 === 0) ? -0.01 : 0.01;
-      const sumTeamForce = (ms, tac, cad, rutMu, bodyAng, sync, rBoost, bias) => {
+      const sumTeamForce = (ms, tac, cad, rutMu, bodyAng, sync, rBoost, bias, align, coach) => {
         let total = 0;
-        const syncMul = 0.72 + 0.36 * (sync / 100); // hasta +8 % a 100 % sync, hasta -28 % si se rompe
+        const syncMul = 0.72 + 0.36 * (sync / 100);
+        const alignMul = align ? align.vectorMul : 1.0;
+        const coachF = coach ? (coach.good ? COACH_ORDERS[coach.id].forceMul : 0.90) : 1.0; // hasta +8 % a 100 % sync, hasta -28 % si se rompe
         for (let i = 0; i < ms.length; i++) {
           const m = ms[i];
           const isAnchor = i === ms.length - 1;
@@ -1326,19 +1471,19 @@
           const f = computePullForce(m.anth, surf.id, effMu, m.fat, m.palm, tac, 0, m.dmg, rBoost, rutMu * anchorMul, bodyAng, cad, crMul, rng);
           total += f * postureMul(m.posture);
         }
-        return total * syncMul * (1 + bias);
+        return total * syncMul * alignMul * coachF * ropeMod.gripMul * (1 + bias);
       };
 
-      const fA = sumTeamForce(mStateA, tacA, cadenceA, rutMuA, bodyAngleA, syncA, t <= 0.65 ? reactBoostA : 0, sideBias);
-      const fB = sumTeamForce(mStateB, tacB, cadenceB, rutMuB, bodyAngleB, syncB, t <= 0.65 ? reactBoostB : 0, -sideBias);
+      const fA = sumTeamForce(mStateA, tacA, cadenceA, rutMuA, bodyAngleA, syncA, t <= 0.65 ? reactBoostA : 0, sideBias, alignA, coachA);
+      const fB = sumTeamForce(mStateB, tacB, cadenceB, rutMuB, bodyAngleB, syncB, t <= 0.65 ? reactBoostB : 0, -sideBias, alignB, coachB);
       if (fA > peakA) peakA = fA;
       if (fB > peakB) peakB = fB;
       sumTension += (fA + fB); tensionSamples++;
 
       const dropB = Math.max(0, prevFB - fB);
       const dropA = Math.max(0, prevFA - fA);
-      bodyAngleA = calcTeamAngle(tacA, dropB, fAvgA);
-      bodyAngleB = calcTeamAngle(tacB, dropA, fAvgB);
+      bodyAngleA = calcTeamAngle(tacA, dropB, fAvgA, alignA);
+      bodyAngleB = calcTeamAngle(tacB, dropA, fAvgB, alignB);
       prevFA = fA; prevFB = fB;
 
       // Física de masa total del bloque
@@ -1371,7 +1516,7 @@
           m.fat.quads = clamp(m.fat.quads - (1.18 * load * tacObj.drainMul * surf.quadDrain * cadDrain * lacticMul) * dt, 5, 100);
           m.fat.back = clamp(m.fat.back - (0.94 * load * tacObj.drainMul * (isAnchor ? 1.28 : 1.0) * cadDrain * lacticMul) * dt, 5, 100);
           if (myTeamF + oppTeamF > 130 * size) {
-            m.palm = clamp(m.palm + (weather.id === 'mud' ? 0.50 : (weather.id === 'rain' ? 0.35 : 0.18)) * dt, 0, 100);
+            m.palm = clamp(m.palm + (weather.id === 'mud' ? 0.50 : (weather.id === 'rain' ? 0.35 : 0.18)) * ropeMod.palmMul * dt, 0, 100);
           }
 
           // Estabilidad individual
@@ -1421,11 +1566,11 @@
       stepMembers(1, mStateB, tacB, cadenceB, Math.max(0, -vel), fA, fB, tB);
 
       // Resbalón colectivo de cuerda
-      if (fAvgA.grip < 42 && rng() < 0.015 * (weather.slipMul || 1)) {
+      if (fAvgA.grip < 42 && rng() < 0.015 * (weather.slipMul || 1) * ropeMod.slipMul) {
         ropeSlipA = true; ropeSlips++; pos = clamp(pos + 0.35, -WIN_DIST, WIN_DIST);
         syncA = clamp(syncA - 15, 28, 100);
         evts.push('🔥 ¡RESBALÓN DE CUERDA en ' + tA.name + '! Sincronización baja a ' + Math.round(syncA) + '%');
-      } else if (fAvgB.grip < 42 && rng() < 0.015 * (weather.slipMul || 1)) {
+      } else if (fAvgB.grip < 42 && rng() < 0.015 * (weather.slipMul || 1) * ropeMod.slipMul) {
         ropeSlipB = true; ropeSlips++; pos = clamp(pos - 0.35, -WIN_DIST, WIN_DIST);
         syncB = clamp(syncB - 15, 28, 100);
         evts.push('🔥 ¡RESBALÓN DE CUERDA en ' + tB.name + '! Sincronización baja a ' + Math.round(syncB) + '%');
@@ -1487,6 +1632,8 @@
         ropeWhip: whipTimer > 0, whipPhase, lacticZone, countdown15,
         ropeSlipA, ropeSlipB, ropeLockA, ropeLockB,
         scrambleA: scrambleEvA, scrambleB: scrambleEvB, crampA: crampEvA, crampB: crampEvB,
+        alignmentA: alignA.pct, alignmentB: alignB.pct,
+        coachOrderA: coachA, coachOrderB: coachB, ropeType: ropeMod.id,
         burnoutA: burnA, burnoutB: burnB, startPhase: null,
         fatA: fAvgA, fatB: fAvgB,
         membersA: snapMembers(mStateA), membersB: snapMembers(mStateB),
@@ -1513,7 +1660,7 @@
       pullNum, winner, method, dqBy, review, durationSec: round1(t), finalPos: round2(pos),
       peakA: round1(peakA), peakB: round1(peakB), avgTension,
       foulsA, foulsB, syncEndA: Math.round(syncA), syncEndB: Math.round(syncB),
-      ropeSlips, ropeLocks, sittingFouls, cramps, falseStarts,
+      ropeSlips, ropeLocks, sittingFouls, cramps, falseStarts, coachCalls, alignmentA: alignA.pct, alignmentB: alignB.pct,
       freshnessA: Math.round(freshA), freshnessB: Math.round(freshB),
       pullTag, lacticReached: lacticLogged, timeLimitReached: timeLimit90 && t >= 90,
       comeback, switchedSide: !!(opts.switchSides && pullNum % 2 === 0), steps, events
@@ -1521,7 +1668,8 @@
   }
 
   function simulateTeamMatch(teamAObj, teamBObj, options) {
-    const opts = Object.assign({ bestOf: 3, surface: 'grass', weather: 'dry', switchSides: true, timeLimit90: false, seed: null }, options || {});
+    const opts = Object.assign({ bestOf: 3, surface: 'grass', weather: 'dry', ropeType: 'natural', autoSub: true, switchSides: true, timeLimit90: false, initialState: null, seed: null }, options || {});
+    const ropeObj = ROPE_TYPES[opts.ropeType] || ROPE_TYPES.natural;
     const surf = SURFACES[opts.surface] || SURFACES.grass;
     const weather = WEATHERS[opts.weather] || WEATHERS.dry;
     const tA = summarizeTeam(teamAObj, surf.id);
@@ -1529,13 +1677,21 @@
     const rng = makeRng(opts.seed);
     const targetWins = Math.floor(opts.bestOf / 2) + 1;
 
-    const mkMemberState = (t) => t.members.map((p, i) => ({
-      prof: p, anth: t.anthros[i],
-      dmg: p.career && p.career.damage ? clamp(p.career.damage * 0.0025, 0, 0.18) : 0,
-      fat: { grip: 100, quads: 100, back: 100 }, palm: 0,
-      balance: 100, posture: 'standing', falls: 0, ropeLocks: 0,
-      cramp: null, crampTimer: 0, cramps: []
-    }));
+    const initMap = (opts.initialState && opts.initialState.byId) || {};
+    const mkMemberState = (t) => t.members.map((p, i) => {
+      const nSt = initMap[p.id];
+      return {
+        prof: p, anth: t.anthros[i],
+        dmg: p.career && p.career.damage ? clamp(p.career.damage * 0.0025, 0, 0.18) : 0,
+        fat: nSt ? { grip: nSt.grip, quads: nSt.quads, back: nSt.back } : { grip: 100, quads: 100, back: 100 },
+        palm: nSt ? (nSt.palmWear || 0) : 0,
+        balance: 100, posture: 'standing', falls: 0, ropeLocks: 0,
+        cramp: null, crampTimer: 0, cramps: []
+      };
+    });
+    const availResA = (tA.reserves || []).slice();
+    const availResB = (tB.reserves || []).slice();
+    const substitutions = [];
     const mStateA = mkMemberState(tA);
     const mStateB = mkMemberState(tB);
     let freshA = 100, freshB = 100;
@@ -1557,6 +1713,51 @@
           m.posture = 'standing'; m.balance = 100; m.cramp = null; m.crampTimer = 0;
         });
         recTeam(mStateA, freshA); recTeam(mStateB, freshB);
+        // 4. Reservas entre tiradas (respetando límite oficial de peso TWIF)
+        const tryTeamSub = (side, ms, availRes, teamSum) => {
+          if (!opts.autoSub || !availRes.length) return;
+          // Buscar el integrante más castigado o lesionado
+          let worstIdx = -1, worstScore = 999;
+          for (let i = 0; i < ms.length; i++) {
+            const avg = (ms[i].fat.grip + ms[i].fat.quads + ms[i].fat.back) / 3;
+            const sc = avg - (ms[i].cramps.length * 35) - (ms[i].falls * 12);
+            if (sc < worstScore) { worstScore = sc; worstIdx = i; }
+          }
+          if (worstIdx < 0) return;
+          const outM = ms[worstIdx];
+          const avgOut = (outM.fat.grip + outM.fat.quads + outM.fat.back) / 3;
+          const needsSub = avgOut < 78 || outM.cramps.length > 0 || outM.falls >= 1;
+          if (!needsSub) return;
+          const curTotalKg = ms.reduce((s, x) => s + x.prof.weight, 0);
+          for (let rIdx = 0; rIdx < availRes.length; rIdx++) {
+            const resP = availRes[rIdx];
+            const newTotalKg = round1(curTotalKg - outM.prof.weight + resP.weight);
+            if (newTotalKg > teamSum.twifLimitKg) {
+              substitutions.push({
+                pullNum, side, team: teamSum.name, blocked: true,
+                inName: resP.name, outName: outM.prof.name, newTotalKg, limitKg: teamSum.twifLimitKg,
+                text: '🚫 Reserva ' + resP.name + ' bloqueado en ' + teamSum.name + ' (' + Math.round(newTotalKg) + ' kg > límite TWIF ' + teamSum.twifLimitKg + ' kg)'
+              });
+              continue;
+            }
+            availRes.splice(rIdx, 1);
+            ms[worstIdx] = {
+              prof: resP, anth: anthro(resP, surf.id),
+              dmg: resP.career && resP.career.damage ? clamp(resP.career.damage * 0.0025, 0, 0.18) : 0,
+              fat: { grip: 100, quads: 100, back: 100 }, palm: 0,
+              balance: 100, posture: 'standing', falls: 0, ropeLocks: 0,
+              cramp: null, crampTimer: 0, cramps: []
+            };
+            substitutions.push({
+              pullNum, side, team: teamSum.name, blocked: false,
+              inName: resP.name, outName: outM.prof.name, newTotalKg, limitKg: teamSum.twifLimitKg,
+              text: '🔁 Sustitución en ' + teamSum.name + ': entra ' + resP.name + ' por ' + outM.prof.name + ' (' + Math.round(newTotalKg) + '/' + (teamSum.twifLimitKg < 9000 ? teamSum.twifLimitKg + ' kg TWIF' : 'Open') + ')'
+            });
+            break;
+          }
+        };
+        tryTeamSub(0, mStateA, availResA, tA);
+        tryTeamSub(1, mStateB, availResB, tB);
         if (opts.switchSides) groundRuts.forEach((r) => { r.pos = round2(-r.pos); r.side = r.side === 0 ? 1 : 0; });
       }
       const pr = simulateTeamPull(tA, tB, surf, weather, mStateA, mStateB, freshA, freshB, groundRuts, pullNum, opts, rng);
@@ -1571,7 +1772,7 @@
     const winner = scoreA >= scoreB ? 0 : 1;
     const medTeam = (ms, peakTeam) => ms.map((m, idx) => Object.assign(
       { id: m.prof.id, name: m.prof.name, isAnchor: idx === ms.length - 1 },
-      assessMedical(m.prof, m.anth, peakTeam / Math.max(1, ms.length), m.fat, pulls.length, rng, m.falls, m.palm, m.cramps, m.ropeLocks)
+      assessMedical(m.prof, m.anth, peakTeam / Math.max(1, ms.length), m.fat, pulls.length, rng, m.falls, m.palm, m.cramps, m.ropeLocks, ropeObj.id)
     ));
     const medListA = medTeam(mStateA, peakA);
     const medListB = medTeam(mStateB, peakB);
@@ -1584,7 +1785,7 @@
       teamA: tA, teamB: tB,
       opts: {
         bestOf: opts.bestOf, surface: surf.id, surfaceName: surf.name,
-        weather: weather.id, weatherName: weather.name, effMu: round2(surf.mu * weather.muMul),
+        weather: weather.id, weatherName: weather.name, ropeType: ropeObj.id, ropeName: ropeObj.short, effMu: round2(surf.mu * weather.muMul),
         switchSides: !!opts.switchSides, timeLimit90: !!opts.timeLimit90
       },
       pulls,
@@ -1598,6 +1799,12 @@
         freshnessA: Math.round(freshA), freshnessB: Math.round(freshB),
         pullSummaries: pulls.map((p) => ({ pullNum: p.pullNum, winner: p.winner, durationSec: p.durationSec, tag: p.pullTag, method: p.method })),
         surface: surf.id, surfaceName: surf.short, weather: weather.id, weatherName: weather.short,
+        ropeType: ropeObj.id, ropeName: ropeObj.short,
+        alignmentA: tA.alignment.pct, alignmentB: tB.alignment.pct,
+        coachQualityA: tA.coachQuality, coachQualityB: tB.coachQuality,
+        substitutions,
+        finalMembersA: mStateA.map((m) => ({ id: m.prof.id, grip: Math.round(m.fat.grip), quads: Math.round(m.fat.quads), back: Math.round(m.fat.back), palmWear: Math.round(m.palm) })),
+        finalMembersB: mStateB.map((m) => ({ id: m.prof.id, grip: Math.round(m.fat.grip), quads: Math.round(m.fat.quads), back: Math.round(m.fat.back), palmWear: Math.round(m.palm) })),
         timeLimit90: !!opts.timeLimit90, bestOf: opts.bestOf
       },
       teamMedical: [medListA, medListB]
@@ -1605,8 +1812,9 @@
   }
 
   return {
-    LIMITS, WEIGHT_CLASSES, SURFACES, WEATHERS, STYLES, TACTICS, CADENCES, FOUL_TYPES, WIN_DIST, TEAM_FORMATS,
-    isProtectedName, weightClassOf, classifyTeamWeight, autoBalanceTeams, generateSpareProfiles, summarizeTeam,
+    LIMITS, WEIGHT_CLASSES, SURFACES, WEATHERS, ROPE_TYPES, COACH_ORDERS, STYLES, TACTICS, CADENCES, FOUL_TYPES, WIN_DIST, TEAM_FORMATS,
+    isProtectedName, weightClassOf, ropeModifiers, computeLineAlignment, twifLimitForTeam, recoverNightFatigue, preMatchMedicalCheck,
+    classifyTeamWeight, autoBalanceTeams, generateSpareProfiles, summarizeTeam,
     normalize, assignStyle, anthro, simulateMatch, simulateTeamMatch, simulateLab
   };
 });

@@ -352,3 +352,12 @@ table.tbl th { color: var(--muted); font-size: 11.5px; text-transform: uppercase
 }
 .t-team-card { padding: 6px 8px; border-radius: 6px; background: #111a2e; border: 1px solid #26344a; font-size: 11.5px; }
 .t-team-card b { color: #f8fafc; }
+
+/* v1.6: alineación, entrenador, reservas y desgaste nocturno de torneo */
+.team-v16-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 8px; padding: 6px 8px; border-radius: 8px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(148, 163, 184, 0.16); }
+.team-v16-bar label { display: inline-flex; align-items: center; gap: 4px; color: #cbd5e1; }
+.mini-num { width: 46px !important; padding: 3px 5px !important; font-size: 12px !important; }
+.mini-sel { max-width: 170px !important; padding: 3px 6px !important; font-size: 12px !important; }
+.align-pill { background: rgba(30, 64, 175, 0.28); border: 1px solid rgba(96, 165, 250, 0.45); color: #bfdbfe; }
+.night-fat-chip { display: inline-block; margin-left: 4px; padding: 1px 5px; border-radius: 4px; font-size: 10.5px; font-weight: 700; background: rgba(180, 83, 9, 0.28); border: 1px solid rgba(251, 191, 36, 0.45); color: #fde68a; }
+.wo-badge { display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 4px; font-size: 10.5px; font-weight: 800; background: rgba(153, 27, 27, 0.35); border: 1px solid rgba(248, 113, 113, 0.55); color: #fecaca; }
