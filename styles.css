@@ -365,3 +365,10 @@ table.tbl th { color: var(--muted); font-size: 11.5px; text-transform: uppercase
 .live-subs { margin: 0 0 8px; padding: 8px 12px; border-radius: 8px; background: rgba(6, 78, 59, 0.35); border: 1px solid rgba(52, 211, 153, 0.45); color: #d1fae5; font-size: 12.5px; line-height: 1.55; }
 .live-subs [data-sub="blocked"] { color: #fecaca; }
 #tourney-faceoff:empty { display: none; }
+
+/* Vista previa de carga masiva */
+.bulk-detected { max-height: 240px; overflow: auto; margin-top: 8px; border: 1px solid #263248; border-radius: 8px; }
+.bulk-detected table { width: 100%; border-collapse: collapse; font-size: 12.5px; text-align: left; }
+.bulk-detected th, .bulk-detected td { padding: 5px 9px; border-bottom: 1px solid #263248; text-align: left; }
+.bulk-detected th { position: sticky; top: 0; background: #111827; }
+.bulk-warnings { color: #fcd34d; background: rgba(234,179,8,.10); border: 1px solid rgba(234,179,8,.35); border-radius: 8px; padding: 6px 9px; margin-top: 7px; font-size: 12px; }

@@ -1,4 +1,4 @@
-# Sogatira Sim 1v1 (v1.6.1)
+# Sogatira Sim 1v1 (v1.6.2)
 
 Simulador web estático (PWA para PC, español de España, sin micrófono) de **Sogatira 1 contra 1 (Tug of War)** con motor biomecánico real de tracción, agarre y fricción por superficie.
 
@@ -47,3 +47,7 @@ https://viksua71-albus.github.io/tug-of-war-sim/
 - La revisión médica del torneo retira principalmente por lesiones graves reales. Las lesiones leves o moderadas surgidas durante la velada reciben tratamiento y permiten continuar con penalización; las bajas médicas en tiempo real se mantienen en el resumen médico.
 - Tratamiento ampliado antes de la Gran Final para que un W.O. en ese cruce sea excepcional.
 - Equipos: corregidos el arrastre del cansancio nocturno y el cálculo del límite TWIF previo al cruce; prioridad a reservas legales y cambios entre tiradas respetando siempre el peso de la categoría.
+
+## Corrección v1.6.2
+
+- Carga masiva tolerante: detecta cada campo por su contenido, descarta el índice inicial y acepta coma, punto y coma, tabulador, · y |, con decimales españoles y avisos para datos opcionales ausentes.

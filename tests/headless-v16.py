@@ -29,7 +29,7 @@ with sync_playwright() as p:
 
     # 0. Version badge & zero horizontal scroll
     ver = page.locator('.topbar .ver').inner_text().strip()
-    assert ver == 'v1.6.1', f'Expected v1.6.1 badge, got {ver}'
+    assert ver == 'v1.6.2', f'Expected v1.6.2 badge, got {ver}'
     hscroll = page.evaluate('document.documentElement.scrollWidth - window.innerWidth')
     assert hscroll <= 0, f'Horizontal scroll detected: {hscroll}'
 

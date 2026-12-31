@@ -1376,6 +1376,21 @@
       sortProfiles(); await saveProfilesAll(); renderSetup();
       $('#bulk-msg').textContent = 'Importados ' + parsed.ok.length + ' competidores' + (parsed.errors.length ? ' (' + parsed.errors.length + ' líneas omitidas)' : '') + '.';
     }
+    function updateTugBulkPreview() {
+      const txt = $('#bulk-text').value, prev = $('#bulk-preview');
+      if (!prev) return;
+      if (!txt.trim()) { prev.innerHTML = ''; return; }
+      const r = BULK.parseBulk(txt, { defSex: $('#bulk-def-sex').value });
+      const e = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      prev.innerHTML = '<div>✅ Detectados: <b>' + r.ok.length + ' competidores válidos</b></div>' +
+        r.errors.map((x) => '<div style="color:#fca5a5">Línea ' + x.line + ': ' + e(x.error) + '</div>').join('') +
+        (r.warnings.length ? '<div class="bulk-warnings">' + r.warnings.map((w) => '<div>Línea ' + w.line + ' (' + e(w.name) + '): ' + e(w.warning) + '</div>').join('') + '</div>' : '') +
+        (r.ok.length ? '<div class="bulk-detected"><table><thead><tr><th>Nombre</th><th>Sexo</th><th>Edad</th><th>Altura</th><th>Peso</th></tr></thead><tbody>' +
+          r.ok.map((d) => '<tr><td>' + e(d.name) + '</td><td>' + (d.sex === 'F' ? 'Femenino' : 'Masculino') + '</td><td>' + d.age + ' años</td><td>' + d.height + ' cm</td><td>' + d.weight + ' kg</td></tr>').join('') +
+          '</tbody></table></div>' : '');
+    }
+    $('#bulk-text').addEventListener('input', updateTugBulkPreview);
+    $('#bulk-def-sex').addEventListener('change', updateTugBulkPreview);
     $('#btn-bulk-add').onclick = () => doBulk(false);
     $('#btn-bulk-replace').onclick = () => doBulk(true);
     $('#btn-clear-roster').onclick = async () => {
