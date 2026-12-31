@@ -100,6 +100,13 @@
       state.medSusp = medSusp && typeof medSusp === 'object' ? medSusp : {};
       state.countdown = CD.normalize(countdown || null);
       state.nextEdition = Number(nextEd) || 1;
+      const migration = HOF.migrateExhibitionBelt(state, fights || []);
+      if (migration.changed) {
+        const changed = new Map(migration.fights.map((f) => [f.id, f]));
+        state.fights = state.fights.map((f) => changed.get(f.id) || f);
+        await saveMetaAll();
+        if (DB.isAvailable()) await Promise.all(migration.fights.map((f) => DB.put('fights', f)));
+      }
     } catch (e) {
       console.warn('IndexedDB fallback:', e);
     }
@@ -621,6 +628,7 @@
     renderStyleFreshness('#sb-style-b', aB.style, 100);
     renderSupermatchStrip([], o.bestOf, profA, profB);
     $('#live-log').innerHTML = '';
+    if (o.isAlbaChallenge) appendLog('⭐ Superpelea de exhibición vs 🔒 ' + profB.name + ': no se juega el cinturón. Cuenta para historial, récord, H2H y ELO.');
     // CERO SPOILERS mientras corre la simulación
     $('#verdict-box').innerHTML = '<div class="muted">⏳ Duelo en curso… El veredicto final y el parte médico oficial se revelarán al concluir la simulación en vivo.</div>';
     $('#btn-pause-match').disabled = false; $('#btn-pause-match').textContent = '⏸ Pausa';
@@ -785,10 +793,15 @@
     const dElo = ELO.recordMatch(state.elo, liveA.name, liveB.name, s.winner, s.sweep);
     HOF.recordH2H(state.h2h, liveA.name, liveB.name, s.winner, s.scores);
     state.records = HOF.updateRecords(state.records, res, s.winner === 0 ? liveA : liveB);
-    state.belt = HOF.updateBelt(state.belt, s.winnerName, s.loserName, s.surfaceName, opts && opts.tourneyMatchId ? 'Torneo oficial' : 'Duelo 1v1');
+    const isAlba = !!(opts && opts.isAlbaChallenge);
+    // La superpelea de exhibición no da ni quita el cinturón ni cuenta como defensa.
+    if (!isAlba) {
+      state.belt = HOF.updateBelt(state.belt, s.winnerName, s.loserName, s.surfaceName, opts && opts.tourneyMatchId ? 'Torneo oficial' : 'Duelo 1v1');
+    }
 
     const slimFight = {
-      id: res.id, ts: res.ts, nameA: liveA.name, nameB: liveB.name,
+      id: res.id,
+      ...(isAlba ? { isAlbaChallenge: true, exhibition: true, context: 'Superpelea de exhibición vs 🔒 ' + liveB.name + ' (no vale título)' } : {}), ts: res.ts, nameA: liveA.name, nameB: liveB.name,
       winnerName: s.winnerName, scores: s.scores, method: s.method,
       surfaceName: s.surfaceName, durationSec: s.durationSec, peakA: s.peakA, peakB: s.peakB
     };
@@ -796,7 +809,7 @@
     if (state.fights.length > 120) state.fights.length = 120;
     if (DB.isAvailable()) await DB.put('fights', slimFight);
 
-    if (opts && opts.tourneyMatchId && state.tourney) {
+    if (!isAlba && opts && opts.tourneyMatchId && state.tourney) {
       TRN.recordResult(state.tourney, opts.tourneyMatchId, s.winner, s.scores, s.method);
       if (state.tourney.finished && !state.tourney.hofRecorded) {
         state.tourney.hofRecorded = true;
@@ -804,12 +817,12 @@
         const rNm = TRN.nameOf(state.tourney, state.tourney.runnerUp);
         const tNm = TRN.nameOf(state.tourney, state.tourney.third);
         state.hof = HOF.recordTourney(state.hof, state.tourney, cNm, rNm, tNm);
-        state.belt = HOF.updateBelt(state.belt, cNm, rNm, s.surfaceName, 'Campeón Edición #' + state.tourney.edition);
+        state.belt = HOF.awardTournamentBelt(state.belt, cNm, rNm, s.surfaceName, 'Campeón Edición #' + state.tourney.edition);
       }
     }
     if (opts && opts.isAlbaChallenge && state.tourney) {
       state.hof = HOF.recordAlbaChallenge(state.hof, liveA.name, liveB.name, s.winnerName, s.scores, s.method);
-      state.tourney.albaChallenge = { winnerName: s.winnerName, scores: s.scores, method: s.method, ts: Date.now() };
+      state.tourney.albaChallenge = { winnerName: s.winnerName, scores: s.scores, method: s.method, ts: Date.now(), exhibition: true };
     }
 
     await saveProfilesAll();
@@ -1243,8 +1256,8 @@
       const alba = getAlbaProfile();
       const canAlba = !t.teamMode && alba && alba.id !== t.champion && !t.albaChallenge;
       $('#tourney-podium').innerHTML = '<div class="podium-bar"><div>🥇 <b>Campeón:</b> ' + esc(cNm) + ' &nbsp;·&nbsp; 🥈 <b>Subcampeón:</b> ' + esc(rNm) + (t.third ? ' &nbsp;·&nbsp; 🥉 <b>3.º:</b> ' + esc(tNm) : '') + '</div>' +
-        (canAlba ? '<button type="button" class="btn warn small" id="btn-alba-challenge">🔒 Desafío Especial vs ' + esc(alba.name) + '</button>' : '') +
-        (t.albaChallenge ? '<span class="badge gold">Desafío 🔒 Alba: ganó ' + esc(t.albaChallenge.winnerName) + ' (' + t.albaChallenge.scores.join('–') + ')</span>' : '') +
+        (canAlba ? '<button type="button" class="btn warn small" id="btn-alba-challenge" title="Exhibición: no da ni quita el cinturón ni cuenta como defensa">⭐ Superpelea de exhibición vs ' + esc(alba.name) + ' (no vale título)</button>' : '') +
+        (t.albaChallenge ? '<span class="badge gold">Superpelea de exhibición vs 🔒 Alba (no vale título): ganó ' + esc(t.albaChallenge.winnerName) + ' (' + t.albaChallenge.scores.join('–') + ')</span>' : '') +
         '</div>';
       const bAlba = $('#btn-alba-challenge');
       if (bAlba) bAlba.onclick = () => {

@@ -88,9 +88,64 @@
 
   function recordAlbaChallenge(hof, nameA, nameB, winnerName, scores, method) {
     const h = Object.assign(defaultHof(), hof || {});
-    h.albaChallenges.unshift({ ts: Date.now(), a: nameA, b: nameB, winner: winnerName, scores: scores.join('-'), method });
+    h.albaChallenges.unshift({ ts: Date.now(), a: nameA, b: nameB, winner: winnerName, scores: scores.join('-'), method, exhibition: true });
     return h;
   }
 
-  return { defaultHof, defaultRecords, recordH2H, getH2HFor, updateRecords, updateBelt, recordTourney, recordAlbaChallenge };
+  // El ganador del torneo recibe siempre el cinturón.
+  function awardTournamentBelt(belt, champ, runner, surfaceName, reason) {
+    if (belt && belt.holder && norm(belt.holder) !== norm(champ) && norm(belt.holder) !== norm(runner)) {
+      return { holder: champ, defenses: 0, sinceTs: Date.now(), lastReason: reason, surface: surfaceName };
+    }
+    return updateBelt(belt, champ, runner, surfaceName, reason);
+  }
+
+  function migrateExhibitionBelt(st, allFights) {
+    const h = st.hof || defaultHof();
+    const challenges = Array.isArray(h.albaChallenges) ? h.albaChallenges : [];
+    const legacy = challenges.filter((c) => c && !c.exhibition);
+    const t = st.tourney;
+    const legacyTour = !!(t && t.albaChallenge && !t.albaChallenge.exhibition);
+    const result = { changed: false, fights: [] };
+    if (!legacy.length && !legacyTour) return result;
+    result.changed = true;
+
+    const editions = (Array.isArray(h.editions) ? h.editions : []).filter((e) => e && e.champion && !e.exhibition);
+    const ordered = editions.slice().reverse().sort((a, b) => (+a.ts || 0) - (+b.ts || 0));
+    let belt = null;
+    ordered.forEach((e) => {
+      const reason = 'Campeón Edición #' + e.edition;
+      if (belt && norm(belt.holder) === norm(e.champion)) {
+        belt = Object.assign({}, belt, { holder: e.champion, defenses: belt.defenses + 1, lastReason: reason, surface: e.surface || belt.surface });
+      } else {
+        belt = { holder: e.champion, defenses: 0, sinceTs: +e.ts || Date.now(), lastReason: reason, surface: e.surface || '' };
+      }
+    });
+    if (!editions.length && t && t.finished && legacyTour) {
+      // Sin historial de ediciones no se conserva un cinturón obtenido en una exhibición.
+      belt = null;
+    }
+    st.belt = belt;
+
+    const fights = (allFights || st.fights || []).slice().sort((a, b) => (+a.ts || 0) - (+b.ts || 0));
+    legacy.slice().reverse().forEach((c) => {
+      let match = null;
+      fights.forEach((f) => {
+        if (f.exhibition || (+f.ts || 0) > (+c.ts || 0)) return;
+        if (norm(f.nameA) === norm(c.a) && norm(f.nameB) === norm(c.b) && norm(f.winnerName) === norm(c.winner)) match = f;
+      });
+      if (match) {
+        match.exhibition = true;
+        match.isAlbaChallenge = true;
+        match.context = 'Superpelea de exhibición vs 🔒 ' + c.b + ' (no vale título)';
+        result.fights.push(match);
+      }
+      if (match) c.fightId = match.id;
+      c.exhibition = true;
+    });
+    if (t && t.albaChallenge) t.albaChallenge.exhibition = true;
+    return result;
+  }
+
+  return { awardTournamentBelt, migrateExhibitionBelt, defaultHof, defaultRecords, recordH2H, getH2HFor, updateRecords, updateBelt, recordTourney, recordAlbaChallenge };
 });

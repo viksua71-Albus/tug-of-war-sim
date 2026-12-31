@@ -1,4 +1,4 @@
-# Sogatira Sim 1v1 (v1.6.2)
+# Sogatira Sim 1v1 (v1.6.3)
 
 Simulador web estático (PWA para PC, español de España, sin micrófono) de **Sogatira 1 contra 1 (Tug of War)** con motor biomecánico real de tracción, agarre y fricción por superficie.
 
@@ -51,3 +51,7 @@ https://viksua71-albus.github.io/tug-of-war-sim/
 ## Corrección v1.6.2
 
 - Carga masiva tolerante: detecta cada campo por su contenido, descarta el índice inicial y acepta coma, punto y coma, tabulador, · y |, con decimales españoles y avisos para datos opcionales ausentes.
+
+## Corrección v1.6.3
+
+- La superpelea contra 🔒 Alba es una exhibición y no modifica el cinturón, los títulos ni las defensas. El ganador del torneo recibe siempre el cinturón. Los datos anteriores se corrigen al cargar o importar.
