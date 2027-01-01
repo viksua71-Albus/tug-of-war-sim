@@ -69,6 +69,15 @@
     ]);
   }
 
+
+  async function runCampIfBetween(pool) {
+    if ((state.nextEdition || 1) <= 1 && !state.tourney) return [];
+    const log = ENG.runTrainingCamp(pool, Date.now());
+    state.campLog = log;
+    await saveProfilesAll();
+    return log;
+  }
+
   async function saveProfilesAll() {
     if (!DB.isAvailable()) return;
     await DB.clearStore('profiles');
@@ -1365,7 +1374,9 @@
         name: $('#f-name').value, sex: $('#f-sex').value, age: $('#f-age').value,
         height: $('#f-height').value, weight: $('#f-weight').value, bodyFat: $('#f-fat').value,
         grip: $('#f-grip').value, legs: $('#f-legs').value, back: $('#f-back').value,
-        exp: $('#f-exp').value, skin: $('#f-skin').value, protected: $('#f-protected').checked
+        exp: $('#f-exp').value, skin: $('#f-skin').value, protected: $('#f-protected').checked,
+        boot: $('#f-boot') ? $('#f-boot').value : undefined,
+        temple: $('#f-temple') && $('#f-temple').value ? $('#f-temple').value : undefined
       });
       CAR.ensureCareer(p);
       state.profiles.push(p); sortProfiles();
@@ -1528,6 +1539,8 @@
       $('#btn-t-fill-spares').classList.add('hidden');
     };
     $('#btn-create-tourney').onclick = async () => {
+      const campLog = await runCampIfBetween(state.profiles);
+      const campTxt = campLog.length ? (' · 🏋️ Campamento previo: ' + campLog.length + ' tiradores entrenaron su punto débil. ' + campLog.slice(0, 4).join(' · ')) : '';
       const tMode = ($('#t-mode') && $('#t-mode').value) || '1v1';
       const tSize = (ENG.TEAM_FORMATS[tMode] && ENG.TEAM_FORMATS[tMode].size) || 1;
       if (tSize > 1) {
@@ -1570,7 +1583,7 @@
         state.tourney.teamSize = tSize;
         state.tourney.teamMap = teamMap;
         await saveMetaAll();
-        $('#tourney-msg').textContent = 'Torneo por Equipos ' + tMode + ' (Edición #' + state.tourney.edition + ') generado con ' + teams.length + ' equipos.';
+        $('#tourney-msg').textContent = 'Torneo por Equipos ' + tMode + ' (Edición #' + state.tourney.edition + ') generado con ' + teams.length + ' equipos.' + campTxt;
         if ($('#tourney-teams-preview')) {
           $('#tourney-teams-preview').classList.remove('hidden');
           $('#tourney-teams-preview').innerHTML = teams.map((tm) => '<div class="t-team-card"><b>' + esc(tm.name) + '</b> · ' + Math.round(tm.totalWeight) + ' kg (' + esc(tm.weightClass) + ')<div class="muted">⚓ Ancla: ' + esc(tm.anchorName) + '</div></div>').join('');
@@ -1593,7 +1606,7 @@
       });
       state.tourney.nightFatigue = {}; state.tourney.walkovers = {};
       await saveMetaAll();
-      $('#tourney-msg').textContent = 'Torneo Edición #' + state.tourney.edition + ' generado con ' + pool.length + ' competidores.';
+      $('#tourney-msg').textContent = 'Torneo Edición #' + state.tourney.edition + ' generado con ' + pool.length + ' competidores.' + campTxt;
       renderTourney();
     };
     $('#btn-tourney-clear').onclick = async () => { state.tourney = null; await saveMetaAll(); renderTourney(); };

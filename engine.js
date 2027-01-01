@@ -236,7 +236,143 @@
   const round1 = (x) => Math.round(x * 10) / 10;
   const round2 = (x) => Math.round(x * 100) / 100;
 
-  function isProtectedName(name) { return /\balba\b/i.test(String(name || '')); }
+
+  // ==================== v1.7 ====================
+  const BOOTS = {
+    long:  { id: 'long',  icon: '👢', name: 'Tacos largos (césped/barro)', short: 'Tacos largos' },
+    short: { id: 'short', icon: '👟', name: 'Tacos cortos multitaco',      short: 'Tacos cortos' },
+    flat:  { id: 'flat',  icon: '🥿', name: 'Suela lisa / indoor',         short: 'Suela lisa' }
+  };
+
+  function hashStr(s) {
+    let h = 2166136261;
+    const str = String(s || '');
+    for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return (h >>> 0);
+  }
+
+  function defaultBoot(p) {
+    const h = hashStr((p.name || '') + '|' + (p.id || '')) % 100;
+    // Reparto realista: mayoría multitaco, algunos especialistas de césped y de sala
+    if (h < 24) return 'long';
+    if (h < 80) return 'short';
+    return 'flat';
+  }
+
+  function bootOf(p) { return p && BOOTS[p.boot] ? p.boot : defaultBoot(p || {}); }
+
+  function bootLegal(boot, surfId) {
+    if (surfId === 'indoor') return boot !== 'long'; // tacos largos prohibidos en tarima
+    return boot !== 'flat'; // suela lisa no reglamentaria en exterior
+  }
+
+  function legalBootFor(surfId) { return surfId === 'indoor' ? 'short' : 'short'; }
+
+  function bootFriction(boot, surfId, weatherId) {
+    const wet = weatherId === 'mud' ? 2 : (weatherId === 'rain' ? 1 : 0);
+    const table = {
+      long:  { grass: [1.025, 1.03, 1.035], sand: [1.02, 1.025, 1.03], indoor: [0.97, 0.965, 0.965] },
+      short: { grass: [1.00, 1.00, 1.00], sand: [1.00, 1.00, 1.00], indoor: [1.01, 1.01, 1.01] },
+      flat:  { grass: [0.98, 0.965, 0.95], sand: [0.982, 0.97, 0.955], indoor: [1.02, 1.018, 1.018] }
+    };
+    const row = table[boot] || table.short;
+    const col = row[surfId] || row.grass;
+    return col[wet];
+  }
+
+  // Inspección TWIF de calzado antes del tirón. Devuelve eventos y posible DQ.
+  function footwearInspection(sides, surf, rng) {
+    // sides: [{ side, members: [prof], teamName }]
+    const out = { events: [], dqSide: null, changes: 0, checks: 0, illegal: 0 };
+    for (const sd of sides) {
+      for (const prof of sd.members) {
+        out.checks++;
+        const boot = bootOf(prof);
+        if (bootLegal(boot, surf.id)) continue;
+        out.illegal++;
+        // El árbitro detecta el calzado antirreglamentario en la mayoría de los casos
+        if (rng() > 0.34) continue;
+        const who = prof.name + (sd.teamName ? ' (' + sd.teamName + ')' : '');
+        if (rng() < 0.012) {
+          out.dqSide = out.dqSide == null ? sd.side : out.dqSide;
+          out.events.push({ t: 0, type: 'boot_dq', side: sd.side, text: '🥾⛔ Inspección TWIF de calzado: ' + who + ' lleva ' + BOOTS[boot].short + ' antirreglamentario en ' + surf.short + ' y es descalificado' });
+        } else {
+          const nb = legalBootFor(surf.id);
+          prof.boot = nb;
+          out.changes++;
+          out.events.push({ t: 0, type: 'boot_change', side: sd.side, text: '🥾 Inspección TWIF de calzado: ' + who + ' debe cambiar ' + BOOTS[boot].short + ' por ' + BOOTS[nb].short + ' (cambio obligatorio)' });
+        }
+      }
+    }
+    return out;
+  }
+
+  function templeOf(p) {
+    if (p && p.temple != null && Number.isFinite(Number(p.temple))) return clamp(Math.round(Number(p.temple)), 1, 10);
+    const base = 3 + ((p && p.exp) || 3) * 0.45;
+    const h = (hashStr('temple|' + ((p && p.name) || '')) % 100) / 100;
+    return clamp(Math.round(base + (h - 0.5) * 3.2), 1, 10);
+  }
+
+  function careerAgeFactor(age) {
+    const a = Number(age) || 28;
+    if (a < 28) return clamp(0.955 + (a - 16) * 0.00375, 0.94, 1.0);
+    if (a <= 35) return 1.0;
+    return Math.max(0.80, 1.0 - (a - 35) * 0.011);
+  }
+
+  function careerAgeLabel(age) {
+    const a = Number(age) || 28;
+    if (a < 28) return 'En progresión';
+    if (a <= 35) return 'Plenitud (28–35)';
+    return 'Veterano (declive progresivo)';
+  }
+
+  // Campamento entre torneos: entrena el punto débil, aplica óxido por inactividad.
+  function runTrainingCamp(profiles, nowMs, opts) {
+    const now = nowMs || Date.now();
+    const o = opts || {};
+    const log = [];
+    (profiles || []).forEach((p) => {
+      if (!p.career || typeof p.career !== 'object') {
+        p.career = { wins: 0, losses: 0, pullsWon: 0, pullsLost: 0, dqWins: 0, dqLosses: 0, streak: 0, bestStreak: 0, peakForceKgf: 0, damage: 0, lastHealTs: now, lastMatchTs: 0, injuriesLog: [] };
+      }
+      const c = p.career;
+      if (!c.train || typeof c.train !== 'object') c.train = { grip: 0, legs: 0, back: 0 };
+      if (!Array.isArray(c.campLog)) c.campLog = [];
+      const last = c.lastMatchTs || c.lastCampTs || 0;
+      const layoffDays = last ? Math.max(0, (now - last) / 86400000) : 0;
+      let rustNote = '';
+      if (layoffDays >= 45) {
+        const loss = clamp((layoffDays - 45) / 120, 0.08, 0.45);
+        ['grip', 'legs', 'back'].forEach((k) => { c.train[k] = Math.round((c.train[k] || 0) * (1 - loss) * 100) / 100; });
+        c.rust = Math.round(clamp(loss * 0.25, 0, 0.10) * 1000) / 1000;
+        rustNote = ' · 🕸️ óxido por ' + Math.round(layoffDays) + ' días sin competir (−' + Math.round(loss * 100) + '% de lo entrenado)';
+      } else {
+        c.rust = 0;
+      }
+      const vals = { grip: (p.grip || 6) + (c.train.grip || 0), legs: (p.legs || 6) + (c.train.legs || 0), back: (p.back || 6) + (c.train.back || 0) };
+      let weak = 'grip';
+      ['legs', 'back'].forEach((k) => { if (vals[k] < vals[weak]) weak = k; });
+      const ageF = careerAgeFactor(p.age);
+      const gainBase = p.age > 35 ? 0.10 * ageF : (p.age < 24 ? 0.30 : 0.22);
+      const gain = Math.round(gainBase * (1 - (c.rust || 0)) * 100) / 100;
+      const before = c.train[weak] || 0;
+      c.train[weak] = Math.round(Math.min(2.0, before + gain) * 100) / 100;
+      const realGain = Math.round((c.train[weak] - before) * 100) / 100;
+      c.camps = (c.camps || 0) + 1;
+      c.lastCampTs = now;
+      const lbl = { grip: 'agarre', legs: 'piernas', back: 'lumbar' }[weak];
+      const txt = '🏋️ Campamento: ' + p.name + ' trabaja su punto débil (' + lbl + ') +' + realGain.toFixed(2).replace('.', ',') + ' · ' + careerAgeLabel(p.age) + rustNote;
+      c.campLog.unshift({ ts: now, text: txt, weak, gain: realGain });
+      if (c.campLog.length > 8) c.campLog.length = 8;
+      c.weakPoint = weak;
+      log.push(txt);
+    });
+    return log;
+  }
+
+  function isProtectedName(name) { return /\b(alba|albuchis)\b/i.test(String(name || '')); }
 
   function weightClassOf(weight) {
     const w = Number(weight) || 80;
@@ -258,10 +394,13 @@
     const exp = clamp(Math.round(Number(r.exp != null ? r.exp : 3)), LIMITS.exp[0], LIMITS.exp[1]);
     const skin = clamp(Math.round(Number(r.skin != null ? r.skin : 2)), LIMITS.skin[0], LIMITS.skin[1]);
     const prot = r.protected === true || isProtectedName(name);
+    const boot = BOOTS[r.boot] ? r.boot : defaultBoot({ name, id: r.id });
+    const temple = r.temple != null && Number.isFinite(Number(r.temple)) ? clamp(Math.round(Number(r.temple)), 1, 10) : templeOf({ name, exp });
     return {
       id: r.id || ('tow-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7)),
       name, sex, height: round1(height), weight: round1(weight), age,
       bodyFat: round1(bodyFat), grip, legs, back, exp, skin,
+      boot, temple,
       protected: prot, career: r.career || null
     };
   }
@@ -281,9 +420,16 @@
 
   function anthro(p, surfaceId) {
     const f = normalize(p);
+    const tr = f.career && f.career.train ? f.career.train : null;
+    const rust = f.career && f.career.rust ? clamp(f.career.rust, 0, 0.12) : 0;
+    if (tr) {
+      f.grip = clamp(f.grip + (Number(tr.grip) || 0), 1, 12);
+      f.legs = clamp(f.legs + (Number(tr.legs) || 0), 1, 12);
+      f.back = clamp(f.back + (Number(tr.back) || 0), 1, 12);
+    }
     const sexMul = f.sex === 'F' ? 0.84 : 1.0;
     const leanMass = f.weight * (1 - f.bodyFat / 100);
-    const ageForce = f.age < 24 ? 0.90 + (f.age - 16) * 0.0125 : (f.age <= 38 ? 1.0 : Math.max(0.74, 1.0 - (f.age - 38) * 0.0085));
+    const ageForce = (f.age < 24 ? 0.90 + (f.age - 16) * 0.0125 : (f.age <= 38 ? 1.0 : Math.max(0.74, 1.0 - (f.age - 38) * 0.0085))) * careerAgeFactor(f.age) * (1 - rust);
     const ageStam = f.age <= 34 ? 1.0 : Math.max(0.76, 1.0 - (f.age - 34) * 0.0075);
     const cogFactor = clamp(1.0 + (180 - f.height) * 0.0028, 0.90, 1.12);
     const gripKg = round1((36 + leanMass * 0.54 + f.grip * 3.8 + f.exp * 0.7) * sexMul * ageForce);
@@ -470,6 +616,24 @@
       });
     }
 
+    // v1.7: lesiones propias de la sogatira, con parte y días de baja propios
+    const ropeBurns = palmWear >= 12 && rng() < clamp((palmWear - 8) * 0.0016 * ageRisk, 0.008, 0.16);
+    if (ropeBurns) {
+      const sev = palmWear >= 85 ? 'moderada' : 'leve';
+      injuries.push({ zone: 'hand', kind: 'rope_burn', name: 'Quemadura por cuerda en las manos' + (ropeId === 'natural' ? ' (fibra natural)' : (ropeId === 'synthetic' ? ' (sintética)' : '')), severity: sev, days: sev === 'moderada' ? 4 + Math.floor(rng() * 4) : 2, damage: sev === 'moderada' ? 9 : 4 });
+    }
+    if ((ropeLocks >= 1 || palmWear >= 40) && rng() < clamp(0.004 + ropeLocks * 0.008 + Math.max(0, palmWear - 40) * 0.00025, 0.004, 0.028)) {
+      injuries.push({ zone: 'finger', kind: 'finger_dislocation', name: 'Luxación de dedo por tirón de cuerda', severity: 'moderada', days: 18 + Math.floor(rng() * 11), damage: 16 });
+    }
+    const severeLumbar = matchCramps.some((c) => c.zone === 'lumbar' && c.severe);
+    if ((lowBack > 80 || severeLumbar) && rng() < clamp(0.012 + Math.max(0, lowBack - 80) * 0.002 + (severeLumbar ? 0.02 : 0), 0.012, 0.07) * ageRisk) {
+      injuries.push({ zone: 'lumbar', kind: 'disc_herniation', name: 'Hernia discal lumbar', severity: 'grave', days: 35 + Math.floor(rng() * 26), damage: 30 });
+    }
+    if (falls >= 1 && rng() < clamp(0.035 + (falls - 1) * 0.025, 0.035, 0.10)) {
+      const sev = rng() < 0.35 ? 'grave' : 'moderada';
+      injuries.push({ zone: 'knee', kind: 'knee_sprain', name: 'Esguince de rodilla por caída', severity: sev, days: sev === 'grave' ? 24 + Math.floor(rng() * 12) : 10 + Math.floor(rng() * 8), damage: sev === 'grave' ? 22 : 12 });
+    }
+
     const totalDmg = clamp(Math.round(4 + pullCount * 2.5 + injuries.reduce((a, b) => a + b.damage, 0)), 3, 45);
     const maxDays = injuries.reduce((m, i) => Math.max(m, i.days || 0), 0);
     return {
@@ -602,6 +766,30 @@
       pushStartFrame('go', goMsg, 42 + boostA * 100, 42 + boostB * 100);
     }
 
+    // v1.7: inspección TWIF de calzado antes del tirón
+    let bootInfo = null;
+    if (winner === null) {
+      const insp = footwearInspection([
+        { side: 0, members: [profA] },
+        { side: 1, members: [profB] }
+      ], surf, rng);
+      bootInfo = insp;
+      insp.events.forEach((e) => { events.push(e); pushStartFrame('grip', e.text, 0, 0); });
+      if (insp.dqSide != null) {
+        winner = insp.dqSide === 0 ? 1 : 0;
+        dqBy = insp.dqSide;
+        method = 'Descalificación (calzado antirreglamentario TWIF)';
+        review = { type: 'boot', reason: 'Revisión de la inspección de calzado TWIF', outcome: 'Confirmado: calzado antirreglamentario · DQ' };
+      }
+    }
+    const bootMulA = () => bootFriction(bootOf(profA), surf.id, weather.id);
+    const bootMulB = () => bootFriction(bootOf(profB), surf.id, weather.id);
+    const templeA = templeOf(profA), templeB = templeOf(profB);
+    let dragA = 0, dragB = 0, prevPosM = 0;
+    let breakA = 0, breakB = 0, mentalBreaksA = 0, mentalBreaksB = 0, breakCdA = 0, breakCdB = 0;
+    let weakA = 0, weakB = 0, countersA = 0, countersB = 0, prevUpA = false, prevUpB = false;
+    let prevCadA = null, prevCadB = null;
+
     while (t < maxSec && winner === null) {
       t = round2(t + dt);
       if (slipCdA > 0) slipCdA = Math.max(0, slipCdA - dt);
@@ -708,10 +896,72 @@
       };
       const crampMulA = crampStA.active ? (crampStA.active === 'quads' ? 0.66 : 0.68) : 1.0;
       const crampMulB = crampStB.active ? (crampStB.active === 'quads' ? 0.66 : 0.68) : 1.0;
+      // v1.7: reajuste de pies/anclaje -> ventana débil que el rival puede contraatacar
+      const upA = rutA.uprootedTimer > 0, upB = rutB.uprootedTimer > 0;
+      const resetA = (upA && !prevUpA) || (prevCadA && cadenceA && cadenceA !== prevCadA);
+      const resetB = (upB && !prevUpB) || (prevCadB && cadenceB && cadenceB !== prevCadB);
+      prevUpA = upA; prevUpB = upB; prevCadA = cadenceA; prevCadB = cadenceB;
+      if (resetA && weakA <= 0) { weakA = 1.0; }
+      if (resetB && weakB <= 0) { weakB = 1.0; }
+      let counterA = 1, counterB = 1;
+      if (weakB > 0) {
+        const reading = clamp((profA.exp + templeA) / 20, 0.2, 1);
+        const surging = tacA === 'surge' || cadenceA === 'jerk';
+        counterA = 1 + (surging ? 0.16 : 0.05) * reading;
+        if (surging && rng() < 0.10 * reading) countersA++;
+      }
+      if (weakA > 0) {
+        const reading = clamp((profB.exp + templeB) / 20, 0.2, 1);
+        const surging = tacB === 'surge' || cadenceB === 'jerk';
+        counterB = 1 + (surging ? 0.16 : 0.05) * reading;
+        if (surging && rng() < 0.10 * reading) countersB++;
+      }
+      if (resetA && pos > 0.8) counterA *= 0.97; // reajuste a destiempo mientras es arrastrado
+      if (resetB && pos < -0.8) counterB *= 0.97;
+      weakA = Math.max(0, weakA - dt); weakB = Math.max(0, weakB - dt);
+
+      // v1.7: quiebre mental tras ser arrastrado varios metros seguidos
+      const dPos = pos - prevPosM;
+      prevPosM = pos;
+      if (dPos > 0.01) { dragA += dPos; dragB = 0; } else if (dPos < -0.01) { dragB -= dPos; dragA = 0; }
+      breakCdA = Math.max(0, breakCdA - dt); breakCdB = Math.max(0, breakCdB - dt);
+      breakA = Math.max(0, breakA - dt); breakB = Math.max(0, breakB - dt);
+      const tryBreak = (side) => {
+        const drag = side === 0 ? dragA : dragB;
+        const cd = side === 0 ? breakCdA : breakCdB;
+        if (drag < 1.5 || cd > 0) return;
+        const temple = side === 0 ? templeA : templeB;
+        const losingPos = side === 0 ? pos : -pos; // >0 significa que le arrastran hacia su derrota
+        const nearLine = losingPos > 2.4;
+        let chance = 0.055 * dt * 4 * clamp((drag - 1.2) / 1.6, 0.3, 1.6);
+        chance *= 1.25 - temple * 0.07;
+        if (nearLine) chance *= 1.15 - temple * 0.075; // el temple aguanta cerca de la línea
+        if (rng() < chance) {
+          const dur = clamp(4.2 - temple * 0.22, 1.8, 4.2);
+          const nm = side === 0 ? profA.name : profB.name;
+          if (side === 0) { breakA = dur; breakCdA = 9; mentalBreaksA++; dragA = 0; }
+          else { breakB = dur; breakCdB = 9; mentalBreaksB++; dragB = 0; }
+          const msg = '🧠 QUIEBRE MENTAL de ' + nm + ' tras ceder ' + drag.toFixed(1).replace('.', ',') + ' m seguidos (temple ' + temple + '/10)';
+          events.push({ t, type: 'mental_break', side, text: msg });
+          evts.push(msg);
+        } else if (nearLine && temple >= 5 && rng() < 0.05) {
+          const nm = side === 0 ? profA.name : profB.name;
+          if (side === 0) { breakCdA = 6; dragA = 0; } else { breakCdB = 6; dragB = 0; }
+          const msg = '🧠 ' + nm + ' aguanta con temple (' + temple + '/10) cerca de la línea y busca la remontada';
+          events.push({ t, type: 'mental_hold', side, text: msg });
+          evts.push(msg);
+        }
+      };
+      tryBreak(0); tryBreak(1);
+
       const rawA = computePullForce(anthA, surf.id, effMu, fatA, palmA.val, tacA, leanBonusA, dmgA, rBoostA, rutMuA, bodyAngleA, cadenceA, crampMulA, rng) * (1 + sideBias);
       const rawB = computePullForce(anthB, surf.id, effMu, fatB, palmB.val, tacB, leanBonusB, dmgB, rBoostB, rutMuB, bodyAngleB, cadenceB, crampMulB, rng) * (1 - sideBias);
-      const fA = rawA * postureMul(stA.posture);
-      const fB = rawB * postureMul(stB.posture);
+      const mindA = breakA > 0 ? 0.74 : 1;
+      const mindB = breakB > 0 ? 0.74 : 1;
+      const weakMulA = weakA > 0 ? 0.90 : 1;
+      const weakMulB = weakB > 0 ? 0.90 : 1;
+      const fA = rawA * postureMul(stA.posture) * bootMulA() * mindA * weakMulA * counterA;
+      const fB = rawB * postureMul(stB.posture) * bootMulB() * mindB * weakMulB * counterB;
       const dropB = Math.max(0, prevFB - fB);
       const dropA = Math.max(0, prevFA - fA);
       bodyAngleA = calcBodyAngle(stA, tacA, styleA, fA, dropB, fatA);
@@ -1079,7 +1329,10 @@
       palmWearA: Math.round(palmA.val), palmWearB: Math.round(palmB.val),
       freshnessA: Math.round(freshA), freshnessB: Math.round(freshB),
       pullTag, lacticReached: lacticLogged, timeLimitReached: timeLimit90 && t >= 90,
-      comeback, switchedSide: !!(opts.switchSides && pullNum % 2 === 0), steps, events
+      comeback, switchedSide: !!(opts.switchSides && pullNum % 2 === 0), steps, events,
+      mentalBreaksA, mentalBreaksB, countersA, countersB,
+      bootInspection: bootInfo ? { changes: bootInfo.changes, illegal: bootInfo.illegal, dq: bootInfo.dqSide != null } : null,
+      bootA: bootOf(profA), bootB: bootOf(profB), templeA, templeB
     };
   }
 
@@ -1409,6 +1662,31 @@
       pushStartFrame('go', '🟢 ¡TIREN! · Arranca el bloque ' + size + 'v' + size, (40 + reactBoostA * 90) * size, (40 + reactBoostB * 90) * size);
     }
 
+    // v1.7: inspección TWIF de calzado del bloque antes del tirón
+    let bootInfo = null;
+    if (winner === null) {
+      const insp = footwearInspection([
+        { side: 0, teamName: tA.name, members: mStateA.map((m) => m.prof) },
+        { side: 1, teamName: tB.name, members: mStateB.map((m) => m.prof) }
+      ], surf, rng);
+      bootInfo = insp;
+      insp.events.forEach((e) => { events.push(e); pushStartFrame('grip', e.text, 0, 0); });
+      if (insp.dqSide != null) {
+        winner = insp.dqSide === 0 ? 1 : 0;
+        dqBy = insp.dqSide;
+        method = 'Descalificación (calzado antirreglamentario TWIF)';
+        review = { type: 'boot', reason: 'Revisión de la inspección de calzado TWIF', outcome: 'Confirmado: calzado antirreglamentario · DQ' };
+      }
+    }
+    const teamBootMul = (ms) => ms.reduce((acc, m) => acc + bootFriction(bootOf(m.prof), surf.id, weather.id), 0) / Math.max(1, ms.length);
+    const teamTemple = (ms) => ms.reduce((acc, m) => acc + templeOf(m.prof), 0) / Math.max(1, ms.length);
+    const teamExp = (ms) => ms.reduce((acc, m) => acc + (m.prof.exp || 5), 0) / Math.max(1, ms.length);
+    const templeA = teamTemple(mStateA), templeB = teamTemple(mStateB);
+    let dragA = 0, dragB = 0, prevPosM = 0;
+    let breakA = 0, breakB = 0, mentalBreaksA = 0, mentalBreaksB = 0, breakCdA = 0, breakCdB = 0;
+    let weakA = 0, weakB = 0, countersA = 0, countersB = 0, prevUpA = false, prevUpB = false;
+    let prevCadA = null, prevCadB = null;
+
     while (t < maxSec && winner === null) {
       t = round2(t + dt);
       if (lockCdA > 0) lockCdA = Math.max(0, lockCdA - dt);
@@ -1536,8 +1814,66 @@
         return total * syncMul * alignMul * coachF * ropeMod.gripMul * (1 + bias);
       };
 
-      const fA = sumTeamForce(mStateA, tacA, cadenceA, rutMuA, bodyAngleA, syncA, t <= 0.65 ? reactBoostA : 0, sideBias, alignA, coachA);
-      const fB = sumTeamForce(mStateB, tacB, cadenceB, rutMuB, bodyAngleB, syncB, t <= 0.65 ? reactBoostB : 0, -sideBias, alignB, coachB);
+      // v1.7: reajuste de pies/anclaje del bloque -> ventana débil
+      const upA = rutA.uprootedTimer > 0, upB = rutB.uprootedTimer > 0;
+      const resetA = (upA && !prevUpA) || (prevCadA && cadenceA && cadenceA !== prevCadA);
+      const resetB = (upB && !prevUpB) || (prevCadB && cadenceB && cadenceB !== prevCadB);
+      prevUpA = upA; prevUpB = upB; prevCadA = cadenceA; prevCadB = cadenceB;
+      if (resetA && weakA <= 0) weakA = 1.0;
+      if (resetB && weakB <= 0) weakB = 1.0;
+      let counterA = 1, counterB = 1;
+      if (weakB > 0) {
+        const reading = clamp((teamExp(mStateA) + templeA) / 20, 0.2, 1);
+        const surging = tacA === 'surge' || cadenceA === 'jerk';
+        counterA = 1 + (surging ? 0.14 : 0.04) * reading;
+        if (surging && rng() < 0.08 * reading) countersA++;
+      }
+      if (weakA > 0) {
+        const reading = clamp((teamExp(mStateB) + templeB) / 20, 0.2, 1);
+        const surging = tacB === 'surge' || cadenceB === 'jerk';
+        counterB = 1 + (surging ? 0.14 : 0.04) * reading;
+        if (surging && rng() < 0.08 * reading) countersB++;
+      }
+      if (resetA && pos > 0.8) counterA *= 0.97;
+      if (resetB && pos < -0.8) counterB *= 0.97;
+      weakA = Math.max(0, weakA - dt); weakB = Math.max(0, weakB - dt);
+
+      const dPos = pos - prevPosM;
+      prevPosM = pos;
+      if (dPos > 0.01) { dragA += dPos; dragB = 0; } else if (dPos < -0.01) { dragB -= dPos; dragA = 0; }
+      breakCdA = Math.max(0, breakCdA - dt); breakCdB = Math.max(0, breakCdB - dt);
+      breakA = Math.max(0, breakA - dt); breakB = Math.max(0, breakB - dt);
+      const tryBreak = (side) => {
+        const drag = side === 0 ? dragA : dragB;
+        const cd = side === 0 ? breakCdA : breakCdB;
+        if (drag < 1.5 || cd > 0) return;
+        const temple = side === 0 ? templeA : templeB;
+        const losingPos = side === 0 ? pos : -pos;
+        const nearLine = losingPos > 2.4;
+        let chance = 0.05 * dt * 4 * clamp((drag - 1.2) / 1.6, 0.3, 1.6);
+        chance *= 1.25 - temple * 0.07;
+        if (nearLine) chance *= 1.15 - temple * 0.075;
+        const nm = side === 0 ? tA.name : tB.name;
+        if (rng() < chance) {
+          const dur = clamp(4.2 - temple * 0.22, 1.8, 4.2);
+          if (side === 0) { breakA = dur; breakCdA = 9; mentalBreaksA++; dragA = 0; }
+          else { breakB = dur; breakCdB = 9; mentalBreaksB++; dragB = 0; }
+          const msg = '🧠 QUIEBRE MENTAL de ' + nm + ' tras ceder ' + drag.toFixed(1).replace('.', ',') + ' m seguidos (temple medio ' + temple.toFixed(1).replace('.', ',') + '/10)';
+          events.push({ t, type: 'mental_break', side, text: msg });
+          evts.push(msg);
+        } else if (nearLine && temple >= 5 && rng() < 0.05) {
+          if (side === 0) { breakCdA = 6; dragA = 0; } else { breakCdB = 6; dragB = 0; }
+          const msg = '🧠 ' + nm + ' aguanta con temple cerca de la línea y busca la remontada';
+          events.push({ t, type: 'mental_hold', side, text: msg });
+          evts.push(msg);
+        }
+      };
+      tryBreak(0); tryBreak(1);
+
+      let fA = sumTeamForce(mStateA, tacA, cadenceA, rutMuA, bodyAngleA, syncA, t <= 0.65 ? reactBoostA : 0, sideBias, alignA, coachA);
+      let fB = sumTeamForce(mStateB, tacB, cadenceB, rutMuB, bodyAngleB, syncB, t <= 0.65 ? reactBoostB : 0, -sideBias, alignB, coachB);
+      fA *= teamBootMul(mStateA) * (breakA > 0 ? 0.76 : 1) * (weakA > 0 ? 0.91 : 1) * counterA;
+      fB *= teamBootMul(mStateB) * (breakB > 0 ? 0.76 : 1) * (weakB > 0 ? 0.91 : 1) * counterB;
       if (fA > peakA) peakA = fA;
       if (fB > peakB) peakB = fB;
       sumTension += (fA + fB); tensionSamples++;
@@ -1725,7 +2061,9 @@
       ropeSlips, ropeLocks, sittingFouls, cramps, falseStarts, coachCalls, alignmentA: alignA.pct, alignmentB: alignB.pct,
       freshnessA: Math.round(freshA), freshnessB: Math.round(freshB),
       pullTag, lacticReached: lacticLogged, timeLimitReached: timeLimit90 && t >= 90,
-      comeback, switchedSide: !!(opts.switchSides && pullNum % 2 === 0), steps, events
+      comeback, switchedSide: !!(opts.switchSides && pullNum % 2 === 0), steps, events,
+      mentalBreaksA, mentalBreaksB, countersA, countersB,
+      bootInspection: bootInfo ? { changes: bootInfo.changes, illegal: bootInfo.illegal, dq: bootInfo.dqSide != null } : null
     };
   }
 
@@ -1890,6 +2228,7 @@
 
   return {
     LIMITS, WEIGHT_CLASSES, SURFACES, WEATHERS, ROPE_TYPES, COACH_ORDERS, STYLES, TACTICS, CADENCES, FOUL_TYPES, WIN_DIST, TEAM_FORMATS,
+    BOOTS, bootOf, bootLegal, bootFriction, footwearInspection, templeOf, careerAgeFactor, careerAgeLabel, runTrainingCamp,
     isProtectedName, weightClassOf, ropeModifiers, computeLineAlignment, twifLimitForTeam, recoverNightFatigue, preMatchMedicalCheck,
     classifyTeamWeight, autoBalanceTeams, generateSpareProfiles, summarizeTeam,
     normalize, assignStyle, anthro, simulateMatch, simulateTeamMatch, simulateLab

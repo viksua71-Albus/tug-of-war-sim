@@ -41,6 +41,11 @@
           '<div class="kv"><span>Racha actual / récord</span><b>' + c.streak + ' / ' + c.bestStreak + '</b></div>' +
           '<div class="kv"><span>Pico histórico en cuerda</span><b>' + (c.peakForceKgf || 0) + ' kgf</b></div>' +
           '<div class="kv"><span>Daño acumulado (curación 21d)</span><b>' + Math.round(c.damage || 0) + '%</b></div>' +
+          '<div class="kv" style="display:block"><span>🏋️ Campamento</span><div><b>' + (function(){ const tr = c.train || {grip:0,legs:0,back:0}; const weak = {grip:'agarre',legs:'piernas',back:'lumbar'}[c.weakPoint] || '—'; return 'Punto débil: ' + weak + ' · agarre +' + (tr.grip||0).toFixed(2).replace('.', ',') + ' · piernas +' + (tr.legs||0).toFixed(2).replace('.', ',') + ' · lumbar +' + (tr.back||0).toFixed(2).replace('.', ',') + ' · ' + ENG.careerAgeLabel(prof.age) + (c.rust ? ' · 🕸️ óxido ' + Math.round(c.rust*100) + '%' : '') + ' · campamentos ' + (c.camps||0); })() + '</b></div></div>' +
+          '<div class="kv"><span>👢 Calzado</span><b>' + (ENG.BOOTS[ENG.bootOf(prof)] ? ENG.BOOTS[ENG.bootOf(prof)].icon + ' ' + ENG.BOOTS[ENG.bootOf(prof)].name : '—') + '</b></div>' +
+          '<div class="kv"><span>🧠 Temple</span><b>' + ENG.templeOf(prof) + '/10</b></div>' +
+          ((c.campLog && c.campLog.length) ? '<div class="muted small-txt">' + c.campLog.slice(0,3).map((x) => esc(x.text)).join('<br>') + '</div>' : '') +
+
           ELO.renderChartSVG(eloEntry) +
         '</div>' +
       '</div>' +

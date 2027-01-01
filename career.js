@@ -11,7 +11,7 @@
   const normName = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
   function isProtectedName(name) {
-    return /\balba\b/i.test(String(name || ''));
+    return /\b(alba|albuchis)\b/i.test(String(name || ''));
   }
 
   function ensureCareer(p, nowMs) {
