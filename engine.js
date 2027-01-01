@@ -280,28 +280,49 @@
     return col[wet];
   }
 
+  // Mezcla adicional para sucesos raros: reduce la correlación entre semillas consecutivas.
+  function rareRoll(rng) {
+    let x = Math.floor(rng() * 4294967296) >>> 0;
+    x ^= x >>> 16; x = Math.imul(x, 0x7feb352d);
+    x ^= x >>> 15; x = Math.imul(x, 0x846ca68b);
+    x ^= x >>> 16;
+    return (x >>> 0) / 4294967296;
+  }
+
   // Inspección TWIF de calzado antes del tirón. Devuelve eventos y posible DQ.
+  // v1.7.1: cada tirador se inspecciona una vez por combate (los suplentes, al entrar).
   function footwearInspection(sides, surf, rng) {
     // sides: [{ side, members: [prof], teamName }]
     const out = { events: [], dqSide: null, changes: 0, checks: 0, illegal: 0 };
+    const total = Math.max(1, sides.reduce((acc, sd) => acc + sd.members.length, 0));
     for (const sd of sides) {
       for (const prof of sd.members) {
+        if (prof.bootInspected) continue;
+        Object.defineProperty(prof, 'bootInspected', { value: true, writable: true, configurable: true, enumerable: false });
         out.checks++;
         const boot = bootOf(prof);
-        if (bootLegal(boot, surf.id)) continue;
-        out.illegal++;
-        // El árbitro detecta el calzado antirreglamentario en la mayoría de los casos
-        if (rng() > 0.34) continue;
+        const wrongType = !bootLegal(boot, surf.id);
+        if (wrongType) out.illegal++;
         const who = prof.name + (sd.teamName ? ' (' + sd.teamName + ')' : '');
-        if (rng() < 0.012) {
+        // La descalificación se reparte entre todos los tiradores: ~0,15 % por combate.
+        const dqRoll = rareRoll(rng);
+        const incidentRoll = rareRoll(rng);
+        // Riesgo por tirador: ~2,5 % en total; algo mayor si la suela no corresponde al terreno.
+        const wrongP = 0.040, otherP = 0.0215;
+        if (dqRoll < 0.0015 / total) {
           out.dqSide = out.dqSide == null ? sd.side : out.dqSide;
-          out.events.push({ t: 0, type: 'boot_dq', side: sd.side, text: '🥾⛔ Inspección TWIF de calzado: ' + who + ' lleva ' + BOOTS[boot].short + ' antirreglamentario en ' + surf.short + ' y es descalificado' });
-        } else {
-          const nb = legalBootFor(surf.id);
-          prof.boot = nb;
-          out.changes++;
-          out.events.push({ t: 0, type: 'boot_change', side: sd.side, text: '🥾 Inspección TWIF de calzado: ' + who + ' debe cambiar ' + BOOTS[boot].short + ' por ' + BOOTS[nb].short + ' (cambio obligatorio)' });
+          const detail = wrongType ? (BOOTS[boot].short + ' antirreglamentario en ' + surf.short) : 'calzado con tacos metálicos prohibidos';
+          out.events.push({ t: 0, type: 'boot_dq', side: sd.side, text: '🥾⛔ Inspección TWIF de calzado: ' + who + ' lleva ' + detail + ' y es descalificado' });
+          continue;
         }
+        if (incidentRoll >= (wrongType ? wrongP : otherP)) continue;
+        const nb = wrongType ? legalBootFor(surf.id) : boot;
+        prof.boot = nb;
+        out.changes++;
+        const text = wrongType
+          ? '🥾 Inspección TWIF de calzado: ' + who + ' debe cambiar ' + BOOTS[boot].short + ' por ' + BOOTS[nb].short + ' (cambio obligatorio)'
+          : '🥾 Inspección TWIF de calzado: ' + who + ' debe cambiar su calzado (suela desgastada o tacos antirreglamentarios) por un par reglamentario de ' + BOOTS[nb].short + ' (cambio obligatorio)';
+        out.events.push({ t: 0, type: 'boot_change', side: sd.side, text });
       }
     }
     return out;
@@ -518,7 +539,7 @@
     return Math.max(14, raw * (1 - carryPenalty) * (1 + (reactionBoost || 0)) * (crampMul != null ? crampMul : 1.0) * noise);
   }
 
-  function assessMedical(prof, anth, maxStrain, finalFat, pullCount, rng, falls, palmWear, matchCramps, ropeLocks, ropeId) {
+  function assessMedical(prof, anth, maxStrain, finalFat, pullCount, rng, falls, palmWear, matchCramps, ropeLocks, ropeId, isTeam, lumbarBurned) {
     falls = falls || 0;
     palmWear = palmWear || 0;
     matchCramps = Array.isArray(matchCramps) ? matchCramps : [];
@@ -616,22 +637,48 @@
       });
     }
 
-    // v1.7: lesiones propias de la sogatira, con parte y días de baja propios
-    const ropeBurns = palmWear >= 12 && rng() < clamp((palmWear - 8) * 0.0016 * ageRisk, 0.008, 0.16);
-    if (ropeBurns) {
-      const sev = palmWear >= 85 ? 'moderada' : 'leve';
-      injuries.push({ zone: 'hand', kind: 'rope_burn', name: 'Quemadura por cuerda en las manos' + (ropeId === 'natural' ? ' (fibra natural)' : (ropeId === 'synthetic' ? ' (sintética)' : '')), severity: sev, days: sev === 'moderada' ? 4 + Math.floor(rng() * 4) : 2, damage: sev === 'moderada' ? 9 : 4 });
+    // v1.7.1: lesiones propias de la sogatira, con parte y días de baja propios
+    const teamMul = isTeam ? 0.85 : 1.0; // en equipos la carga se reparte: ligera reducción por tirador
+    const ropeMul = ropeId === 'synthetic' ? 0.82 : 1.0;
+    // El desgaste de palma es bajo en equipos; se combina con la fatiga de agarre, común a ambos modos.
+    const handLoad = isTeam
+      ? clamp(lowGrip * 0.72 + palmWear * 2.2, 0, 100)
+      : clamp(palmWear * 0.75 + lowGrip * 0.25, 0, 100);
+    const burnP = (isTeam ? (0.068 + handLoad * 0.00105) : (palmWear >= 12 ? clamp((palmWear - 8) * 0.0016, 0.008, 0.16) : 0)) * ageRisk * teamMul;
+    if (rareRoll(rng) < burnP) {
+      const roll = rng();
+      // La gran mayoría son leves: entre 0 y 3 días de baja
+      const sev = roll < 0.10 ? 'moderada' : 'leve';
+      let days;
+      if (sev === 'moderada') days = 4 + Math.floor(rng() * 4);
+      else {
+        const m = rng();
+        days = m < 0.30 ? 0 : (m < 0.55 ? 1 : (m < 0.85 ? 2 : 3));
+      }
+      injuries.push({ zone: 'hand', kind: 'rope_burn', name: 'Quemadura por cuerda en las manos' + (ropeId === 'natural' ? ' (fibra natural)' : (ropeId === 'synthetic' ? ' (sintética)' : '')), severity: sev, days, damage: sev === 'moderada' ? 9 : 3 });
     }
-    if ((ropeLocks >= 1 || palmWear >= 40) && rng() < clamp(0.004 + ropeLocks * 0.008 + Math.max(0, palmWear - 40) * 0.00025, 0.004, 0.028)) {
+
+    const fingerP = (0.0018 + (ropeLocks >= 1 ? 0.0020 : 0) + (lowGrip >= 70 ? 0.0018 : 0) + (falls >= 1 ? 0.0010 : 0) + (isTeam ? 0.0016 : 0)) * ropeMul;
+    if (rareRoll(rng) < fingerP * teamMul) {
       injuries.push({ zone: 'finger', kind: 'finger_dislocation', name: 'Luxación de dedo por tirón de cuerda', severity: 'moderada', days: 18 + Math.floor(rng() * 11), damage: 16 });
     }
+
     const severeLumbar = matchCramps.some((c) => c.zone === 'lumbar' && c.severe);
-    if ((lowBack > 80 || severeLumbar) && rng() < clamp(0.012 + Math.max(0, lowBack - 80) * 0.002 + (severeLumbar ? 0.02 : 0), 0.012, 0.07) * ageRisk) {
+    const lumbarBurnout = !!lumbarBurned || finalFat.back < 20;
+    // Riesgo progresivo según la fatiga lumbar; máximo con colapso lumbar.
+    let discP = 0.00025 + 0.00075 * clamp(lowBack / 100, 0, 1);
+    if (lowBack >= 70) discP += 0.0007;
+    if (lumbarBurnout) discP += 0.0011;
+    if (severeLumbar) discP += 0.0006;
+    if (isTeam) discP += 0.00045; // carga compartida: compensa la menor fatiga individual final
+    if (rareRoll(rng) < discP * ageRisk * teamMul) {
       injuries.push({ zone: 'lumbar', kind: 'disc_herniation', name: 'Hernia discal lumbar', severity: 'grave', days: 35 + Math.floor(rng() * 26), damage: 30 });
     }
-    if (falls >= 1 && rng() < clamp(0.035 + (falls - 1) * 0.025, 0.035, 0.10)) {
+
+    const kneeP = falls >= 1 ? clamp(0.017 + (falls - 1) * 0.003, 0.017, 0.030) : 0.0003;
+    if (rareRoll(rng) < kneeP * (isTeam ? 0.75 : 1)) {
       const sev = rng() < 0.35 ? 'grave' : 'moderada';
-      injuries.push({ zone: 'knee', kind: 'knee_sprain', name: 'Esguince de rodilla por caída', severity: sev, days: sev === 'grave' ? 24 + Math.floor(rng() * 12) : 10 + Math.floor(rng() * 8), damage: sev === 'grave' ? 22 : 12 });
+      injuries.push({ zone: 'knee', kind: 'knee_sprain', name: falls >= 1 ? 'Esguince de rodilla por caída' : 'Esguince de rodilla por torsión al plantar el pie', severity: sev, days: sev === 'grave' ? 24 + Math.floor(rng() * 12) : 10 + Math.floor(rng() * 8), damage: sev === 'grave' ? 22 : 12 });
     }
 
     const totalDmg = clamp(Math.round(4 + pullCount * 2.5 + injuries.reduce((a, b) => a + b.damage, 0)), 3, 45);
@@ -1421,8 +1468,8 @@
     const loserName = winner === 0 ? profB.name : profA.name;
     const lastPull = pulls[pulls.length - 1];
     const fastestPull = pulls.reduce((best, p) => (!best || p.durationSec < best.durationSec ? p : best), null);
-    const medA = assessMedical(profA, anthA, peakA, fatA, pulls.length, rng, fallsA, palmA.val, matchCrampsA, ropeLocksA, ropeObj.id);
-    const medB = assessMedical(profB, anthB, peakB, fatB, pulls.length, rng, fallsB, palmB.val, matchCrampsB, ropeLocksB, ropeObj.id);
+    const medA = assessMedical(profA, anthA, peakA, fatA, pulls.length, rng, fallsA, palmA.val, matchCrampsA, ropeLocksA, ropeObj.id, false, pulls.some((pl) => pl.events.some((e) => e.type === 'burnout' && e.side === 0 && e.muscle === 'back')));
+    const medB = assessMedical(profB, anthB, peakB, fatB, pulls.length, rng, fallsB, palmB.val, matchCrampsB, ropeLocksB, ropeObj.id, false, pulls.some((pl) => pl.events.some((e) => e.type === 'burnout' && e.side === 1 && e.muscle === 'back')));
     const sweep = (scoreA === targetWins && scoreB === 0) || (scoreB === targetWins && scoreA === 0);
 
     return {
@@ -1913,6 +1960,7 @@
           m.fat.grip = clamp(m.fat.grip - (1.02 * load * tacObj.drainMul * surf.gripDrain * lacticMul) * dt, 5, 100);
           m.fat.quads = clamp(m.fat.quads - (1.18 * load * tacObj.drainMul * surf.quadDrain * cadDrain * lacticMul) * dt, 5, 100);
           m.fat.back = clamp(m.fat.back - (0.94 * load * tacObj.drainMul * (isAnchor ? 1.28 : 1.0) * cadDrain * lacticMul) * dt, 5, 100);
+          if (m.fat.back < 20) m.lumbarBurned = true;
           if (myTeamF + oppTeamF > 130 * size) {
             m.palm = clamp(m.palm + (weather.id === 'mud' ? 0.50 : (weather.id === 'rain' ? 0.35 : 0.18)) * ropeMod.palmMul * dt, 0, 100);
           }
@@ -2186,7 +2234,7 @@
     const winner = scoreA >= scoreB ? 0 : 1;
     const medTeam = (ms, peakTeam) => ms.map((m, idx) => Object.assign(
       { id: m.prof.id, name: m.prof.name, isAnchor: idx === ms.length - 1 },
-      assessMedical(m.prof, m.anth, peakTeam / Math.max(1, ms.length), m.fat, pulls.length, rng, m.falls, m.palm, m.cramps, m.ropeLocks, ropeObj.id)
+      assessMedical(m.prof, m.anth, peakTeam / Math.max(1, ms.length), m.fat, pulls.length, rng, m.falls, m.palm, m.cramps, m.ropeLocks, ropeObj.id, true, !!m.lumbarBurned)
     ));
     const medListA = medTeam(mStateA, peakA);
     const medListB = medTeam(mStateB, peakB);

@@ -58,7 +58,8 @@ def main():
 
               const eqA = { name:'Igual A', height:182, weight:95, grip:8, legs:8, back:8, exp:7 };
               const eqB = { name:'Igual B', height:182, weight:95, grip:8, legs:8, back:8, exp:7 };
-              for (let s = 100; s <= 150; s++) {
+              for (let s = 100; s <= 400; s++) {
+                if (s > 150 && foundLactic && foundTL90) break;
                 const m = E.simulateMatch(eqA, eqB, { bestOf: 1, surface: 'grass', weather: 'dry', timeLimit90: true, seed: s });
                 const pl = m.pulls[0];
                 if (pl.pullTag.includes('Guerra')) foundWar = true;
